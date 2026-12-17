@@ -1,10 +1,12 @@
-"""Bounded M1 orchestration; never calls AI, drafts or activity writers."""
+"""Bounded local orchestration. Never calls AI, drafts or activity writers."""
 from math import isfinite
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
+from time import monotonic
 
-from services.problem_service import get_problem
+from services.problem_service import get_problem, load_problems
 
-from .adapters.python_adapter import get_adapter, parse_result
+from .adapters.python_adapter import get_adapter, parse_result, supports
+from .suites import SUITES
 from .config import ExecutionConfig
 from .docker_runner import DockerRunner
 from .exceptions import ExecutionBusy
@@ -33,25 +35,64 @@ class ExecutionService:
         self.runner = runner if runner is not None else DockerRunner(self.config)
         self._slots = BoundedSemaphore(self.config.max_concurrent)
         self._cleanup_failed = False
+        self._health_lock = Lock()
+        self._probe = None
+        self._probe_until = 0.0
 
-    def capabilities(self):
+    def health(self):
+        """Report local readiness, independent of process liveness and capacity.
+
+        Cache only the non-executing probe. Each real run still calls preflight.
+        A cleanup failure always takes precedence over a cached successful probe.
+        """
+        reason = ("EXECUTION_CONFIG_INVALID" if self._config_invalid else
+                  "CLEANUP_UNCONFIRMED" if self._cleanup_failed else
+                  "EXECUTION_DISABLED" if not self.config.enabled else None)
+        if reason:
+            return {"available": False, "reason": reason, "engine_verified": False}
+        if not self._health_lock.acquire(blocking=False):
+            return {"available": False, "reason": "PROBE_IN_PROGRESS", "engine_verified": False}
+        try:
+            if self._probe is None or monotonic() >= self._probe_until:
+                try:
+                    probe = self.runner.availability()
+                    ready = probe["available"] is True
+                    known = ("DOCKER_UNAVAILABLE", "DOCKER_NOT_INSTALLED", "IMAGE_UNAVAILABLE",
+                             "UNSAFE_DOCKER_ENGINE", "CLEANUP_UNCONFIRMED")
+                    failure = probe.get("reason")
+                    reason = None if ready else (failure if failure in known else "DOCKER_UNAVAILABLE")
+                except Exception:
+                    ready, reason = False, "DOCKER_UNAVAILABLE"
+                self._probe = {"available": ready, "engine_verified": ready, "reason": reason}
+                self._probe_until = monotonic() + 5
+            if self._cleanup_failed:
+                return {"available": False, "reason": "CLEANUP_UNCONFIRMED", "engine_verified": False}
+            return self._probe.copy()
+        finally:
+            self._health_lock.release()
+
+    def capabilities(self, problems=None):
+        problems = load_problems() if problems is None else problems
+        known = [p["id"] for p in problems if supports(p["id"], p["slug"])]
         return {
             "enabled": self.config.enabled and not self._cleanup_failed,
             "engine_verified": False,
             "configuration_valid": not self._config_invalid,
             "languages": ["python"],
-            "problem_ids": [1],
+            "problem_ids": known,
+            "case_counts": {str(pid): len(SUITES[pid].rows) - 1 for pid in known},
             "judging_scope": "public_examples",
+            "scopes": ["public_examples", "local_tests"],
             "official_accepted": False,
             "max_concurrent": self.config.max_concurrent,
-            "note": "M1 仅支持 Python 两数之和公开示例；Engine 可用性在每次运行前检查。",
+            "note": "仅限本机 Python 练习。公开示例与本地测试分别比较，每次运行前检查 Docker。",
         }
 
     def run(self, request: ExecutionRequest):
         if self._config_invalid:
             raise ExecutionRejected(503, "EXECUTION_CONFIG_INVALID", "执行配置不正确，代码执行暂不可用。")
         if not self.config.enabled:
-            raise ExecutionRejected(503, "EXECUTION_DISABLED", "代码执行尚未启用，请按 M1 文档配置后端。")
+            raise ExecutionRejected(503, "EXECUTION_DISABLED", "代码执行尚未启用，请按 README 配置本机 Docker。")
         if self._cleanup_failed:
             raise ExecutionRejected(503, "CLEANUP_UNCONFIRMED", "上次执行资源回收未确认，执行已暂停，请检查 Docker。")
         if len(request.code.encode("utf-8")) > self.config.code_limit:
@@ -59,14 +100,15 @@ class ExecutionService:
         problem = get_problem(request.problem_id)
         if problem is None:
             raise ExecutionRejected(404, "PROBLEM_NOT_FOUND", "未找到这道题。")
-        if request.problem_id != 1 or problem.get("slug") != "two-sum":
-            raise ExecutionRejected(422, "PROBLEM_NOT_SUPPORTED", "M1 暂时只支持 Python 两数之和公开示例，当前题目尚未适配。")
-        adapter = get_adapter(request.problem_id, problem["slug"])
+        if not supports(request.problem_id, problem.get("slug")):
+            raise ExecutionRejected(422, "PROBLEM_NOT_SUPPORTED", "当前题目尚未适配本地执行。")
+        adapter = get_adapter(request.problem_id, problem["slug"], request.scope)
         if not self._slots.acquire(blocking=False):
             raise ExecutionRejected(429, "EXECUTION_BUSY", "当前已有代码执行，请稍后重试。")
         try:
             try:
                 result = self.runner.run(request.code, adapter.case_input, str(request.request_id))
+                self._probe_until = 0.0
                 cleanup = result.cleanup_confirmed is True
                 if not cleanup:
                     self._cleanup_failed = True
@@ -83,6 +125,13 @@ class ExecutionService:
                 if not cleanup:
                     fields.update(status="SYSTEM_ERROR", error_message="执行资源回收未确认，执行已暂停。",
                                   error_code="CLEANUP_UNCONFIRMED")
+                if fields["status"] == "SUCCESS":
+                    judge = adapter.judge(fields["candidate"])
+                    if judge["invalid_batch"]:
+                        fields.update(status="RUNTIME_ERROR", error_code="INVALID_RESULT_PROTOCOL",
+                                      error_message="本地测试未返回完整结果，本次无法比较。")
+                else:
+                    judge = adapter.not_run(fields.get("case_index"), fields.get("exception"))
                 # Parser diagnostics originate in the untrusted container and
                 # may add a message to stderr. Enforce the configured byte caps
                 # again after parsing, including multi-byte Unicode text.
@@ -97,7 +146,7 @@ class ExecutionService:
                     problem_id=request.problem_id, request_id=str(request.request_id),
                     error_message=fields["error_message"], error_code=fields["error_code"],
                     cleanup_confirmed=cleanup, limits=result.limits,
-                    judge=adapter.judge(fields["candidate"]) if fields["status"] == "SUCCESS" else adapter.not_run(),
+                    judge=judge,
                 )
             except ExecutionBusy:
                 raise ExecutionRejected(429, "EXECUTION_BUSY", "当前已有代码执行，请稍后重试。") from None

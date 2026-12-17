@@ -85,19 +85,37 @@ export function importDrafts(
   let imported = 0,
     conflicts = 0,
     ignored = 0;
-  for (const [id, language, code] of entries) {
-    if (!problemIds.includes(id)) {
-      ignored++;
-      continue;
+  const inserted: Array<[string, string]> = [];
+  try {
+    for (const [id, language, code] of entries) {
+      if (!problemIds.includes(id)) {
+        ignored++;
+        continue;
+      }
+      if (Object.prototype.hasOwnProperty.call(overrides, bufferKey(id, language))
+        || (language === "python" && Object.prototype.hasOwnProperty.call(overrides, String(id)))
+        || storage.getItem(draftKey(id, language)) !== null) {
+        conflicts++;
+        continue;
+      }
+      saveCode(id, code, storage, language);
+      inserted.push([draftKey(id, language), code]);
+      imported++;
     }
-    if (Object.prototype.hasOwnProperty.call(overrides, bufferKey(id, language))
-      || (language === "python" && Object.prototype.hasOwnProperty.call(overrides, String(id)))
-      || storage.getItem(draftKey(id, language)) !== null) {
-      conflicts++;
-      continue;
+  } catch {
+    // Web Storage has no transaction. Never delete pre-existing drafts or a
+    // newer edit made in a different tab while this import was in progress.
+    let uncertain = false;
+    for (const [key, value] of inserted) {
+      try {
+        if (storage.getItem(key) === value) storage.removeItem(key);
+      } catch {
+        uncertain = true;
+      }
     }
-    saveCode(id, code, storage, language);
-    imported++;
+    throw new Error(uncertain
+      ? "导入中断，部分草稿可能已写入。请检查浏览器权限和可用空间，导出备份后重试。"
+      : "导入中断，已撤回本次写入。请检查浏览器权限和可用空间。");
   }
   return { imported, conflicts, ignored };
 }
@@ -130,22 +148,7 @@ export function storePreference(name: string, value: unknown): void {
   }
 }
 export function tabIdentity(): { workspace_id: string; revision: number } {
-  try {
-    const workspace_id =
-      sessionStorage.getItem("ai-tutor:workspace") || crypto.randomUUID();
-    sessionStorage.setItem("ai-tutor:workspace", workspace_id);
-    return {
-      workspace_id,
-      revision: Number(sessionStorage.getItem("ai-tutor:revision") || 0) || 0,
-    };
-  } catch {
-    return { workspace_id: crypto.randomUUID(), revision: 0 };
-  }
-}
-export function rememberRevision(revision: number): void {
-  try {
-    sessionStorage.setItem("ai-tutor:revision", String(revision));
-  } catch {
-    /* The running tab still uses a stable in-memory identity. */
-  }
+  // Duplicating a tab can also clone sessionStorage. Only drafts, not
+  // in-flight diagnosis tickets or version counters, should survive reload.
+  return { workspace_id: crypto.randomUUID(), revision: 0 };
 }

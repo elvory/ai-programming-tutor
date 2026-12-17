@@ -1,5 +1,6 @@
 """Read-only presentation of new and legacy learning history."""
 
+from services.activity_service import ASSESSMENTS, execution_label, summarize_activity, validate_activity
 from services.record_service import validate_record
 from services.language_service import LANGUAGES
 
@@ -51,12 +52,6 @@ def _hint_usage(record):
     return "Hint " + "、".join(str(level) for level in sorted(set(hints))) if hints else "未使用"
 
 
-def _accepted_ids(activities):
-    from services.activity_service import summarize_activity
-
-    return summarize_activity(activities, [])["completed_ids"]
-
-
 def _completion(record, accepted, completed_by_language=None):
     problem_id = _problem_id(record)
     if problem_id is None:
@@ -91,17 +86,19 @@ def _diagnosis_metadata(diagnosis):
     return {"诊断来源": source, "请求模型": model}
 
 
-def build_history_rows(records, activities):
+def build_history_rows(records, activities, *, problem_id=None, summary=None):
     """保留每条历史及原始索引，不修复、丢弃或修改源记录。"""
     fields = {
         "question": "题目", "error_type": "错误类型",
         "knowledge": "知识点", "hint_level": "Hint 等级",
     }
     rows = []
-    from services.activity_service import summarize_activity
-    summary = summarize_activity(activities, [])
+    if summary is None:
+        summary = summarize_activity(activities, [])
     accepted = summary["completed_ids"]
     for index, record in enumerate(records):
+        if problem_id is not None and (not isinstance(record, dict) or _problem_id(record) != problem_id):
+            continue
         status, issue = "完整", ""
         try:
             validate_record(record)
@@ -126,6 +123,7 @@ def build_history_rows(records, activities):
                 "Hint 使用情况": _hint_usage(record),
                 "本地完成状态": _completion(record, accepted, summary["completed_by_language"]),
                 "语言": _language_label(record),
+                "运行依据": execution_label(record.get("execution")),
             })
         else:
             row.update({field: "不适用" for field in (
@@ -134,15 +132,15 @@ def build_history_rows(records, activities):
     return rows
 
 
-def build_activity_rows(activities):
+def build_activity_rows(activities, *, problem_id=None, summary=None):
     """本地活动与AI诊断独立展示；所有异常项仍有对应表格行。"""
-    from services.activity_service import validate_activity
-
-    from services.activity_service import summarize_activity
-    summary = summarize_activity(activities, [])
+    if summary is None:
+        summary = summarize_activity(activities, [])
     accepted = summary["completed_ids"]
     rows = []
     for index, activity in enumerate(activities):
+        if problem_id is not None and (not isinstance(activity, dict) or _problem_id(activity) != problem_id):
+            continue
         row = {"原始索引": str(index), "状态": "完整", "异常说明": ""}
         try:
             validate_activity(activity)
@@ -155,6 +153,7 @@ def build_activity_rows(activities):
             kind = activity.get("kind")
             kind_label = ("本地刷题提交" if kind == "submission" else
                           "用户自报 LeetCode 通过" if kind == "accepted" else
+                          "复盘 · " + ASSESSMENTS.get(str(activity.get("assessment")), "未知") if kind == "review" else
                           display_value(activity, "kind"))
             row.update({
                 "LeetCode 题号": _first_value(activity, "problem_id", "leetcode_id"),
@@ -164,6 +163,7 @@ def build_activity_rows(activities):
                 "Hint 使用情况": _hint_usage(activity),
                 "本地完成状态": _completion(activity, accepted, summary["completed_by_language"]),
                 "语言": _language_label(activity),
+                "运行依据": execution_label(activity.get("execution")),
             })
             diagnosis = activity.get("diagnosis")
             row.update(_diagnosis_metadata(diagnosis))

@@ -1,0 +1,140 @@
+# Container-only bootstrap, transported as a fixed docker argv entry.
+import json
+import os
+import resource
+import sys
+from collections import deque
+from typing import List, Optional
+
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+resource.setrlimit(resource.RLIMIT_FSIZE, (16 * 1024 * 1024, 16 * 1024 * 1024))
+_write, _dumps = os.write, json.dumps
+_compile, _exec = compile, exec
+_prefix = "\x1eAI_TUTOR_RESULT_V1:"
+
+
+def emit(kind, **fields):
+    payload = _dumps(dict(kind=kind, **fields), ensure_ascii=True, allow_nan=False)
+    data = memoryview(("\n" + _prefix + payload + "\n").encode("utf-8"))
+    while data:
+        data = data[_write(1, data):]
+
+
+class ListNode:
+    def __init__(self, val=0, next=None):
+        self.val, self.next = val, next
+
+
+class TreeNode:
+    def __init__(self, val=0, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def linked(values, pos=-1):
+    nodes = [ListNode(value) for value in values]
+    for i in range(1, len(nodes)):
+        nodes[i - 1].next = nodes[i]
+    if pos >= 0:
+        nodes[-1].next = nodes[pos]
+    return nodes[0] if nodes else None
+
+
+def tree(values):
+    if not values:
+        return None
+    root = TreeNode(values[0])
+    parents = deque([root])
+    rest = iter(values[1:])
+    while parents:
+        parent = parents.popleft()
+        for side in ("left", "right"):
+            value = next(rest, None)
+            if value is not None:
+                child = TreeNode(value)
+                setattr(parent, side, child)
+                parents.append(child)
+    return root
+
+
+def arguments(method, data):
+    if method == "hasCycle":
+        return [linked(data["head"], data["pos"])]
+    if method == "removeNthFromEnd":
+        return [linked(data["head"]), data["n"]]
+    if method == "reverseList":
+        return [linked(data["head"])]
+    if method == "mergeTwoLists":
+        return [linked(data["list1"]), linked(data["list2"])]
+    if "root" in data:
+        return [tree(data["root"])]
+    # The server constructs and serializes the ordered parameter mapping.
+    return list(data.values())
+
+
+def node_values(node, binary=False):
+    values, seen = [], set()
+    queue = deque([node])
+    while queue:
+        current = queue.popleft()
+        if current is None:
+            if binary:
+                values.append(None)
+            continue
+        if id(current) in seen or len(seen) >= 512:
+            raise ValueError("Returned structure has a cycle, shared node or too many nodes")
+        seen.add(id(current))
+        if type(current.val) is not int:
+            raise TypeError("Expected integer node values")
+        values.append(current.val)
+        if binary:
+            queue.extend((current.left, current.right))
+        else:
+            queue.append(current.next)
+    while values and values[-1] is None:
+        values.pop()
+    return values
+
+
+def invoke(compiled, method, data):
+    scope = {"__name__": "__submission__", "List": List, "Optional": Optional,
+             "ListNode": ListNode, "TreeNode": TreeNode}
+    args = arguments(method, data)
+    _exec(compiled, scope)
+    value = getattr(scope["Solution"](), method)(*args)
+    if method in ("reverseList", "mergeTwoLists", "removeNthFromEnd"):
+        return node_values(value)
+    if method == "invertTree":
+        return node_values(value, binary=True)
+    return value
+
+
+payload = json.loads(sys.stdin.buffer.read(524289))
+try:
+    compiled = _compile(payload["code"], "solution.py", "exec")
+except (SyntaxError, ValueError, OverflowError) as error:
+    emit("compile_error", message=str(error))
+    sys.exit(1)
+
+job = payload["input"]
+if "method" not in job:  # Original Two Sum public-example wire format.
+    job = {"method": "twoSum", "cases": [job], "multiple": False}
+index = 0
+try:
+    answers = []
+    for index, data in enumerate(job["cases"]):
+        value = invoke(compiled, job["method"], data)
+        # Materialize before a later invocation can change the result object.
+        answers.append(json.loads(_dumps(value, ensure_ascii=True, allow_nan=False)))
+    emit("return", value=answers if job["multiple"] else answers[0])
+except BaseException as error:
+    line = None
+    trace = error.__traceback__
+    while trace:
+        if trace.tb_frame.f_code.co_filename == "solution.py":
+            line = trace.tb_lineno
+        trace = trace.tb_next
+    message = type(error).__name__ + ": " + str(error)
+    if line is not None:
+        message = "solution.py:" + str(line) + " · " + message
+    emit("runtime_error", message=message, case_index=index, exception=type(error).__name__)
+    sys.exit(1)

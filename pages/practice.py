@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import streamlit as st
 
+from services.teaching_policy import learner_view, submission_summary
 from services.activity_service import load_activities, mark_accepted, problem_status, record_submission
 from services.llm_service import DiagnosisError, analyze_code, normalize_diagnosis
 from services.practice_service import (begin_diagnosis, clear_diagnosis, diagnosis_request_is_current,
@@ -216,7 +217,7 @@ with right:
                 unsafe_allow_html=True,
             )
             st.markdown('<div class="diagnosis-label">详细分析</div>', unsafe_allow_html=True)
-            st.write(current_diagnosis["analysis"])
+            st.text(learner_view(current_diagnosis, st.session_state.get("hint_level", 1))["analysis"])
             st.markdown('<div class="diagnosis-label">三级渐进 Hint</div>', unsafe_allow_html=True)
             shown = st.session_state.get("hint_level", 1)
             for index, hint in enumerate(current_diagnosis["hints"][:shown], 1):
@@ -321,7 +322,7 @@ if submit_clicked:
             fresh = current_diagnosis if code == st.session_state.get("diagnosed_code") else None
             record_submission(
                 problem_id, problem["title_zh"], submission_id=str(uuid4()),
-                diagnosis=fresh,
+                diagnosis=submission_summary(fresh),
                 hints_used=(list(range(1, st.session_state.get("hint_level", 1) + 1)) if fresh else []),
             )
             st.session_state["practice_notice"] = (

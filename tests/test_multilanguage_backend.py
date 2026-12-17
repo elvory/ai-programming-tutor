@@ -72,7 +72,7 @@ class MultilanguageModelTests(unittest.TestCase):
         self.dotenv.assert_not_called()
 
     def test_non_python_rules_never_parse_foreign_language_as_python(self):
-        with patch("services.llm_service.ast.parse") as parser:
+        with patch("services.local_coach.ast.parse") as parser:
             for language in ("java", "c", "cpp"):
                 with self.assertRaises(DiagnosisError):
                     analyze_code_rules("class Solution {}", language=language)
@@ -184,7 +184,7 @@ class MultilanguageApiTests(unittest.TestCase):
         network = patch("services.llm_service.urlopen", side_effect=lambda *args, **kwargs: response())
         self.network = network.start()
         self.addCleanup(network.stop)
-        self.client = TestClient(create_app())
+        self.client = TestClient(create_app(), base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
         self.addCleanup(self.client.close)
         self.workspace_id = str(uuid4())
 

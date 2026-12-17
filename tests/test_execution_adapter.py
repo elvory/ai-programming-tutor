@@ -36,7 +36,7 @@ class TwoSumAdapterTests(unittest.TestCase):
         self.assertEqual(result["cases"][0]["status"], "not_run")
 
     def test_other_problem_or_reused_id_with_wrong_slug_is_unsupported(self):
-        for problem_id, slug in ((217, "contains-duplicate"), (1, "other")):
+        for problem_id, slug in ((999999, "contains-duplicate"), (217, "other"), (1, "other")):
             with self.assertRaises(ValueError):
                 get_adapter(problem_id, slug=slug)
 

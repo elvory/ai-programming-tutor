@@ -4,17 +4,19 @@ Student source is sent as UTF-8 data, never executed. Transport errors are
 sanitized here so neither credentials nor upstream error bodies reach the UI.
 """
 
-import ast
 import json
 import os
 from pathlib import Path
 import socket
+from time import monotonic
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from dotenv import load_dotenv
 
+from services.local_coach import inspect_python, parses_solution
 from services.language_service import LANGUAGES, validate_language
+from services.teaching_policy import UPSTREAM_LIMIT, contains_secret, policy_violation, valid_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +51,28 @@ class DiagnosisError(Exception):
     """A safe, actionable message; never include request/response secrets."""
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # Never forward a bearer credential or student source to another URL.
+
+
+def urlopen(request, *, timeout):
+    return build_opener(_NoRedirect()).open(request, timeout=timeout)
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("重复的 JSON 字段")
+        result[key] = value
+    return result
+
+
+def _reject_constant(_):
+    raise ValueError("非法数值")
+
+
 def _strict_diagnosis(result):
     if not isinstance(result, dict):
         return None
@@ -59,8 +83,11 @@ def _strict_diagnosis(result):
     if (not isinstance(hints, list) or len(hints) != 3
             or any(not isinstance(hint, str) or not hint.strip() for hint in hints)):
         return None
-    return {**{field: result[field].strip() for field in fields},
-            "hints": [hint.strip() for hint in hints]}
+    if set(result) - {*fields, "hints", "source", "model", "is_mock"}:
+        return None
+    clean = {**{field: result[field].strip() for field in fields},
+             "hints": [hint.strip() for hint in hints]}
+    return None if policy_violation(clean) else clean
 
 
 def normalize_diagnosis(result):
@@ -104,7 +131,7 @@ def normalize_diagnosis(result):
     return diagnosis
 
 
-def _with_context(result, problem):
+def _with_context(result, problem, execution=None):
     """Display explicit limits and use the selected catalog problem as context."""
     result["is_mock"] = True
     result["source"] = "rules"
@@ -118,9 +145,35 @@ def _with_context(result, problem):
         result["hints"][0] = f"结合《{title}》的输入输出要求：" + result["hints"][0]
     result["analysis"] = (
         context + result["analysis"]
-        + " 本结果为 Mock 规则模拟，仅进行静态检查，未执行代码；不代表 LeetCode 已通过。"
+        + (" 本地规则模拟参考本次运行摘要，不代表 LeetCode 已通过。" if execution else
+           " 本地规则模拟仅进行静态检查，未执行代码，不代表 LeetCode 已通过。")
     )
     return result
+
+def _read_bounded(response, deadline):
+    """Read at most one extra byte. Check elapsed time between body reads.
+
+    HTTPResponse.read1 yields after at most one underlying read. The socket
+    timeout still applies to individual blocking operations.
+    """
+    if not hasattr(type(response), "read1"):
+        # Some file-like implementations only expose read(size).
+        raw = response.read(UPSTREAM_LIMIT + 1)
+    else:
+        raw = bytearray()
+        while len(raw) <= UPSTREAM_LIMIT:
+            if monotonic() >= deadline:
+                raise TimeoutError()
+            chunk = response.read1(min(16384, UPSTREAM_LIMIT + 1 - len(raw)))
+            if not chunk:
+                break
+            raw.extend(chunk)
+    if monotonic() >= deadline:
+        raise TimeoutError()
+    if len(raw) > UPSTREAM_LIMIT:
+        raise DiagnosisError("DeepSeek 响应超过大小限制，未生成诊断。")
+    return bytes(raw)
+
 
 def _response_text(body):
     """Extract output_text from Responses API message items without other data."""
@@ -141,12 +194,8 @@ def _response_text(body):
     return "".join(parts)
 
 
-def analyze_code_rules(code, problem=None, language="python"):
-    """Statically inspect source with optional catalog context; never execute it.
-
-    This keeps the original single-argument API and boundary heuristic. The
-    optional problem supplies a title, study summary and tags, not an oracle.
-    """
+def analyze_code_rules(code, problem=None, language="python", *, execution=None):
+    """Conservative static checks or an explicitly attached local run."""
     language = validate_language(language)
     if language != "python":
         raise DiagnosisError("本地规则仅支持 Python 静态检查；其他语言请使用 DeepSeek 诊断。")
@@ -158,51 +207,12 @@ def analyze_code_rules(code, problem=None, language="python"):
             "analysis": "请先在编辑区编写代码，再请求诊断。",
             "hints": ["先确认函数签名与题目一致。", "用自己的话描述输入与输出。", "尝试写出最简单的边界情况。"],
         }, problem)
-    try:
-        ast.parse(code)
-    except SyntaxError as error:
-        return _with_context({
-            "error_type": "Python 语法错误", "knowledge": "Python 语法",
-            "analysis": f"第 {error.lineno or 1} 行存在语法问题：{error.msg}。",
-            "hints": [
-                "先检查报错行与上一行的括号、冒号和引号。",
-                "检查缩进是否一致，函数和条件块是否具有合法语句。",
-                "修正语法后重新诊断；语法通过仍需自行验证题目逻辑。",
-            ],
-        }, problem)
-    #删除空格，方便进行简单的规则匹配
-    normalized_code = code.replace(" ","")
-
-    if (
-        "nums[i+1]" in normalized_code and "range(len(nums))" in normalized_code
-    ):
-        return _with_context({
-            "is_mock": True,
-            "error_type":"可能存在边界条件错误",
-            "knowledge" :"列表索引",
-            "analysis":"循环访问整个列表时，nums[i+1] 可能超出索引范围。",
-            "hints":[
-                    "思考一下，当i是最后一个元素的索引时，i+1是否仍然有效？",
-                    "假设列表有4个元素，合法索引是0、1、2、3。当i=3时，i+1是多少？",
-                    "尝试调整range()的循环范围，确保i+1始终小于len(nums)。"
-            ]
-        }, problem)
-
-    # 没有匹配到当前演示规则
-    return _with_context({
-        "is_mock": True,
-        "error_type": "未匹配到已知问题",
-        "knowledge": "待进一步分析",
-        "analysis": "当前模拟诊断模块尚未发现其支持识别的问题，但不代表代码一定正确。",
-        "hints":[
-            "先检查代码是否符合题目要求。",
-            "尝试使用简单输入和边界情况进行测试。",
-            "重点检查循环条件、变量变化和返回结果。"
-        ]
-    }, problem)
+    if not valid_source(code):
+        raise DiagnosisError("代码须为不含空字符且不超过 64 KiB 的 UTF-8 文本。")
+    return _with_context(inspect_python(code, problem, execution), problem, execution)
 
 
-def analyze_code(code, problem=None, language="python"):
+def analyze_code(code, problem=None, language="python", *, coaching=None, usage=None):
     """Diagnose with DeepSeek; retain the optional problem/single-argument API.
 
     No retries or implicit rules fallback: a failed request raises DiagnosisError
@@ -216,6 +226,10 @@ def analyze_code(code, problem=None, language="python"):
         raise TypeError("代码必须为字符串。")
     if not code.strip():
         raise DiagnosisError("请先填写代码，再开始诊断。")
+    if not valid_source(code):
+        raise DiagnosisError("代码须为不含空字符且不超过 64 KiB 的 UTF-8 文本。")
+    if contains_secret(code) or (coaching and contains_secret(coaching.get("question", ""))):
+        raise DiagnosisError("代码可能包含私密凭证，请移除后再请求外部诊断。")
     try:
         load_dotenv(ROOT / ".env", override=False, encoding="utf-8")
     except (OSError, UnicodeError):
@@ -232,12 +246,17 @@ def analyze_code(code, problem=None, language="python"):
         raise DiagnosisError("诊断 Prompt 无法读取，请检查 prompts/diagnose_prompt.txt。") from None
     context_fields = ("id", "title_zh", "title_en", "difficulty", "tags", "summary", "examples", "constraints")
     context = {field: problem[field] for field in context_fields if field in problem} if isinstance(problem, dict) else {}
+    user_data = {"problem": context, "language": language, "language_label": LANGUAGES[language]["label"],
+                 "language_review": LANGUAGE_REVIEW[language], "code": code}
+    if coaching:
+        user_data["coaching"] = coaching
+    serialized = json.dumps(user_data, ensure_ascii=False)
+    if len(serialized.encode("utf-8")) > 128 * 1024:
+        raise DiagnosisError("本题上下文过长，请精简代码或检查本地题库。")
     payload = {
         "model": model,
         "instructions": prompt,
-        "input": json.dumps({"problem": context, "language": language,
-                             "language_label": LANGUAGES[language]["label"],
-                             "language_review": LANGUAGE_REVIEW[language], "code": code}, ensure_ascii=False),
+        "input": serialized,
         "reasoning": {"effort": "none"},
         "max_output_tokens": 1800,
         "stream": False,
@@ -247,8 +266,9 @@ def analyze_code(code, problem=None, language="python"):
         request = Request(RESPONSES_URL, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                           headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json; charset=utf-8"},
                           method="POST")
+        deadline = monotonic() + REQUEST_TIMEOUT
         with urlopen(request, timeout=REQUEST_TIMEOUT) as response:
-            raw = response.read()
+            raw = _read_bounded(response, deadline)
     except HTTPError as error:
         status = error.code
         error.close()
@@ -268,23 +288,37 @@ def analyze_code(code, problem=None, language="python"):
     except (OSError, ValueError):
         raise DiagnosisError("DeepSeek 请求未能完成，请检查服务端配置与网络。") from None
     try:
-        body = json.loads(raw)
-    except (ValueError, UnicodeError):
+        body = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+    except (ValueError, RecursionError):
         raise DiagnosisError("DeepSeek 响应不是有效 JSON，未生成诊断，请手动重试。") from None
     if (not isinstance(body, dict) or "status" not in body
             or not isinstance(body.get("output"), list)):
         raise DiagnosisError("DeepSeek 响应缺少必要字段，未生成诊断。")
+    if usage is not None and isinstance(body.get("usage"), dict):
+        for field in ("input_tokens", "output_tokens", "total_tokens"):
+            count = body["usage"].get(field)
+            if type(count) is int and count >= 0:
+                usage[field] = count
     if body["status"] != "completed":
         raise DiagnosisError("DeepSeek 响应未完整结束，未生成诊断，请手动重试。")
     content = _response_text(body)
     if not isinstance(content, str) or not content.strip():
         raise DiagnosisError("DeepSeek 返回空响应，未生成诊断，请手动重试。")
     try:
-        result = _strict_diagnosis(json.loads(content))
-    except ValueError:
+        result = _strict_diagnosis(json.loads(content, object_pairs_hook=_unique_object,
+                                             parse_constant=_reject_constant))
+    except (ValueError, RecursionError):
         raise DiagnosisError("DeepSeek 诊断不是有效 JSON，未生成诊断，请手动重试。") from None
     if result is None:
-        raise DiagnosisError("DeepSeek 诊断缺字段或格式错误，必须包含错误类型、知识点、分析和恰好三级非空 Hint。")
+        raise DiagnosisError("DeepSeek 诊断缺字段、格式错误或未通过教学检查。需要简短分析和恰好三级不同的 Hint，不能提前给出答案。")
+    # A categorical syntax diagnosis contradicted by the local parser needs
+    # verification before it becomes part of the learner's history. A linked
+    # compiler result is stronger evidence than local grammar/version checks.
+    claim = result["error_type"].strip().lower().replace(" ", "")
+    observed = (coaching or {}).get("execution") or {}
+    if (language == "python" and claim in {"语法错误", "python语法错误", "syntaxerror", "pythonsyntaxerror"}
+            and observed.get("status") != "COMPILE_ERROR" and parses_solution(code)):
+        raise DiagnosisError("模型标注了语法错误，但本机语法解析未能复现。本次未记录，请核对 Python 版本和实际报错；解析成功不代表逻辑正确。")
     # Provenance is assigned by the service, never trusted from model content.
     result.update({"source": "deepseek", "is_mock": False, "model": model})
     return result

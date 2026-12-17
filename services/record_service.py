@@ -1,9 +1,10 @@
 import json
 import os
 from pathlib import Path
-import tempfile
 from threading import Lock
-from time import sleep
+
+from services.hint_trace import validate_hint_trace
+from services.json_store import read_list, replace_list, transaction
 
 FILE_PATH = Path(__file__).resolve().parents[1] / "data" / "records.json"
 _SAVE_LOCK = Lock()
@@ -14,26 +15,8 @@ def _record_path():
     return Path(os.environ.get("AI_TUTOR_RECORDS_PATH") or FILE_PATH).expanduser()
 
 
-def _reject_constant(value):
-    raise ValueError(f"学习记录文件包含非法 JSON 数值：{value}")
-
-
 def load_records():
-    """读取历史；损坏的数据应报错，避免保存时覆盖原有记录。"""
-    path = _record_path()
-    try:
-        with path.open("r", encoding="utf-8") as file:
-            records = json.load(file, parse_constant=_reject_constant)
-    except FileNotFoundError:
-        return []
-    except json.JSONDecodeError as error:
-        raise ValueError(
-            f"学习记录 JSON 解析失败：第 {error.lineno} 行第 {error.colno} 列格式错误。"
-        ) from None
-
-    if not isinstance(records, list):
-        raise ValueError("学习记录文件的 JSON 根节点必须是列表。")
-    return records
+    return read_list(_record_path(), "学习记录")
 
 
 def validate_record(record):
@@ -61,6 +44,10 @@ def validate_record(record):
             errors.append("hint_level 为空值（null），必须是正整数")
         elif type(level) is not int or level <= 0:
             errors.append(f"hint_level 必须是正整数，实际类型为 {type(level).__name__}，值为 {level!r}")
+        elif level > 3:
+            errors.append("hint_level 超出三级提示范围。")
+        else:
+            validate_hint_trace(record, maximum=level)
     if errors:
         raise ValueError("；".join(errors))
     try:
@@ -71,8 +58,7 @@ def validate_record(record):
 
 def save_record(record):
     validate_record(record)
-    # Streamlit 同一进程的会话可能并发保存，锁住完整的读取和写入操作。
-    with _SAVE_LOCK:
+    with transaction(_record_path(), _SAVE_LOCK):
         _save_record(record)
 
 
@@ -94,7 +80,7 @@ def update_record(record_id, updates):
         raise ValueError("更新内容必须是字典。")
     if "record_id" in updates and updates["record_id"] != record_id:
         raise ValueError("不能修改 record_id。")
-    with _SAVE_LOCK:
+    with transaction(_record_path(), _SAVE_LOCK):
         records = load_records()
         matches = [index for index, record in enumerate(records)
                    if isinstance(record, dict) and record.get("record_id") == record_id]
@@ -111,29 +97,4 @@ def update_record(record_id, updates):
 
 
 def _write_records(records):
-    # 先完成序列化，写入失败时仍保留原文件。
-    content = json.dumps(records, ensure_ascii=False, indent=4, allow_nan=False)
-    path = _record_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent,
-            prefix=".records-", suffix=".tmp", delete=False
-        ) as file:
-            temporary_path = Path(file.name)
-            file.write(content)
-        # Windows 上先关闭临时文件，再原子替换目标文件。
-        # Windows readers/scanners can briefly deny replacement even after close.
-        # Retry only permission failures, with a maximum total backoff of 150 ms.
-        for attempt in range(5):
-            try:
-                os.replace(temporary_path, path)
-                break
-            except PermissionError:
-                if attempt == 4:
-                    raise
-                sleep(0.01 * 2 ** attempt)
-    finally:
-        if temporary_path is not None and temporary_path.exists():
-            temporary_path.unlink()
+    replace_list(_record_path(), records, indent=4)

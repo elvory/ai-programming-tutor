@@ -43,6 +43,20 @@ async (page) => {
   await page.locator('.monaco-editor').waitFor();
   await page.waitForFunction(() => document.querySelector('.monaco-editor')?.innerText.includes('total'));
   ensure(await page.locator('.monaco-editor').innerText().then(text => text.includes('total')), 'navigation preserves code buffer');
+  // Python #198 now has its own suite. Keep the negative checks on Java.
+  const boot = await (await page.request.get('http://127.0.0.1:8000/api/bootstrap')).json();
+  ensure(boot.execution.problem_ids.includes(198) && boot.execution.case_counts['198'] === 4,
+    'Python #198 has a server-selected four-case suite');
+  const language = page.getByRole('combobox', { name: '编程语言', exact: true });
+  await language.selectOption('java');
+  await page.getByRole('button', { name: '测试结果', exact: true }).click();
+  ensure(await page.getByText('当前语言或题目尚未开放执行', { exact: true }).isVisible(), 'unavailable Java runner is identified');
+  ensure(await page.getByRole('button', { name: '运行公开示例', exact: true }).isDisabled(), 'unsupported language cannot run a public example');
+  ensure(await page.getByRole('button', { name: '运行本地测试', exact: true }).isDisabled(), 'unsupported language cannot run a local suite');
+  ensure(await page.locator('.execution-result').count() === 0, 'unsupported language has no fabricated output or measured time');
+  await page.getByRole('button', { name: '测试用例', exact: true }).click();
+  await language.selectOption('python');
+  await page.waitForFunction(() => document.querySelector('.monaco-editor')?.innerText.includes('total'));
   const before = await history();
   await page.getByRole('button', { name: 'AI 诊断', exact: true }).click();
   await page.locator('.hint-card').first().waitFor();
@@ -56,11 +70,6 @@ async (page) => {
   ensure(after.records.length === before.records.length + 1, 'one accepted diagnosis creates one history record');
   ensure(after.activities.length === before.activities.length, 'AI diagnosis does not create a submission');
   ensure(after.records.at(-1)['Hint 使用情况'] === 'Hint 1、2、3', 'Hint usage persists to the original record');
-  await page.getByRole('button', { name: '测试结果', exact: true }).click();
-  ensure(await page.getByText('当前语言或题目尚未开放执行', { exact: true }).isVisible(), 'unsupported exercise honestly reports execution unavailable');
-  ensure(await page.getByRole('button', { name: '运行公开示例', exact: true }).isDisabled(), 'unsupported exercise cannot start execution');
-  ensure(await page.locator('.execution-result').count() === 0, 'unsupported exercise has no fabricated output or measured time');
-  await page.getByRole('button', { name: '测试用例', exact: true }).click();
   await page.getByRole('button', { name: '记录提交', exact: true }).click();
   await page.getByRole('status').filter({ hasText: '已记录一次本地提交' }).waitFor();
   const submitted = await history();

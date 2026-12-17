@@ -1,4 +1,4 @@
-async (page) => {
+async (page, artifacts = 'work/playwright') => {
   const fixture = await page.request.get('http://127.0.0.1:8000/api/health');
   if (fixture.headers()['x-ai-tutor-test-fixture'] !== 'temporary-data;mock-deepseek') throw new Error('Use tests/browser_server.py: refusing to test against production data');
   const checks = [];
@@ -12,7 +12,7 @@ async (page) => {
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: '导出全部草稿', exact: true }).click();
   const download = await downloadPromise;
-  await download.saveAs('work/playwright/qa-drafts-export.json');
+  await download.saveAs(artifacts + '/qa-drafts-export.json');
   ensure(download.suggestedFilename().startsWith('ai-tutor-drafts-'), 'browser draft export produces a downloadable JSON backup');
   await page.getByRole('button', { name: '关闭设置', exact: true }).click();
   return { checks, check_count: checks.length };

@@ -22,14 +22,16 @@ def _sample_status(completed):
     return "empty" if completed == 0 else "insufficient" if completed < MIN_SAMPLE else "available"
 
 
-def build_capability_profile(activities, problems, today=None):
+def build_capability_profile(activities, problems, today=None, *, summary=None):
     """Return 0–100 completion percentages from valid self-reported passes.
 
 The sample warning uses three distinct passed problems as a transparent V1
 display threshold, not a statistical confidence or an interview prediction.
 Unknown stages are reported separately and never guessed from ambiguous tags.
 """
-    accepted = summarize_activity(activities, problems, today)["completed_ids"]
+    if summary is None:
+        summary = summarize_activity(activities, problems, today)
+    accepted = summary["completed_ids"]
     stage_dimension = {stage: index for index, (_, _, stages) in enumerate(DIMENSIONS)
                        for stage in stages}
     members = [[] for _ in DIMENSIONS]

@@ -1,3 +1,6 @@
+import type { ExecutionCapabilities, ExecutionObservation } from "./executionTypes";
+
+export type Theme = "dark" | "light";
 export type Language = "python" | "java" | "c" | "cpp";
 export interface Problem {
   id: number;
@@ -34,6 +37,8 @@ export interface Bootstrap {
   };
   heatmap: { date: string; count: number; level: number }[];
   capability?: CapabilityProfileData;
+  execution?: ExecutionCapabilities;
+  simulated_provider?: boolean;
 }
 export type SampleStatus = "empty" | "insufficient" | "available";
 export interface CapabilityDimension {
@@ -71,7 +76,47 @@ export interface Snapshot {
   revision: number;
   language?: Language;
 }
+export type Assessment = "again" | "guided" | "independent";
+export interface ReviewPlan {
+  problem_id: number;
+  language: Language;
+  assessment: Assessment;
+  conflict: boolean;
+  review_days: number;
+  last_date: string;
+  due_date: string;
+  interval: number;
+  due: boolean;
+}
+export interface LearningProfile {
+  as_of: string;
+  sessions: number;
+  problems: number;
+  limited: boolean;
+  diagnoses: number;
+  hint_levels: Record<"1" | "2" | "3", number>;
+  signals: {
+    error_type: string; knowledge: string; source: "rules" | "deepseek";
+    count: number; problem_ids: number[]; last_date: string;
+  }[];
+  local_outcomes: {
+    problem_id: number; language: Language; attempts: number; passes: number;
+    last_passed: boolean; recovered: boolean; last_date: string;
+  }[];
+  review_count: number;
+  independent_reports: number;
+  due_count: number;
+  review_plan: ReviewPlan[];
+  transfer: {
+    problem_id: number; source_id: number; language: Language; reason: string; question: string;
+  } | null;
+}
+export type EvidenceSnapshot = Snapshot & { execution_id?: string };
+export type DiagnosisMode = "rules" | "deepseek";
+export type DiagnosisRequest = EvidenceSnapshot & { mode?: DiagnosisMode; question?: string };
 export interface Diagnosis {
+  caution?: string;
+  execution?: ExecutionObservation;
   error_type: string;
   knowledge: string;
   analysis: string;

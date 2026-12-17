@@ -13,6 +13,9 @@ htmlcov/
 # Local learning records
 /data/records.json
 /data/activities.json
+/data/*.json.lock
+/data/.activities-*.tmp
+/data/.records-*.tmp
 
 # Local verification artifacts
 /.playwright-cli/

@@ -6,17 +6,22 @@ import {
   Route,
   Trophy,
 } from "lucide-react";
-import type { Bootstrap, Problem } from "../types";
+import { LearningPanel } from "./LearningPanel";
+import type { Bootstrap, Language, Problem } from "../types";
 import { useEffect, useRef } from "react";
 import { CapabilityProfile } from "./CapabilityProfile";
 import { ProblemChecklist } from "./ProblemChecklist";
 
 export function ProgressPage({
   data,
+  refreshKey,
+  onRewrite,
   onSelect,
 }: {
   data: Bootstrap;
-  onSelect: (problem: Problem) => void;
+  refreshKey?: number;
+  onRewrite?: (problem: Problem, language: Language) => void;
+  onSelect: (problem: Problem, language?: Language) => void;
 }) {
   const { summary, heatmap, route } = data;
   const heatmapScroll = useRef<HTMLDivElement>(null);
@@ -30,9 +35,8 @@ export function ProgressPage({
   return (
     <div className="secondary-page">
       <div className="page-intro">
-        <span className="eyebrow">YOUR ALGORITHM JOURNEY</span>
-        <h1>把每一次练习，变成进步。</h1>
-        <p>不急着到达终点。沿着自己的节奏，一题一题向前。</p>
+        <h1>学习路线</h1>
+        <p>查看待复习的题目、近期测试结果和下一步练习。</p>
       </div>
       <div className="metric-grid">
         <article>
@@ -73,13 +77,14 @@ export function ProgressPage({
           </small>
         </article>
       </div>
+      <LearningPanel onRewrite={onRewrite} refreshKey={refreshKey} problems={data.problems} onSelect={onSelect} />
       <div className="learning-overview">
       <div className="overview-left">
       <section className="progress-section activity-section">
         <header>
           <div>
             <h2>学习活动</h2>
-            <p>每一格，都是你认真思考过的痕迹。</p>
+            <p>按天统计主动记录的提交。</p>
           </div>
           <span>过去 365 天</span>
         </header>

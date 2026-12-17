@@ -1,4 +1,4 @@
-async (page) => {
+async (page, artifacts = 'work/playwright') => {
   const base = 'http://127.0.0.1:8011';
   const health = await page.request.get(`${base}/api/health`);
   if (health.headers()['x-ai-tutor-test-fixture'] !== 'temporary-data;mock-deepseek') throw new Error('Refusing to write outside tests/browser_server.py');
@@ -21,13 +21,41 @@ async (page) => {
     await page.locator('.monaco-editor').waitFor();
   };
   const language = () => page.getByRole('combobox', { name: '编程语言', exact: true });
-  const chooseLanguage = async value => { await language().selectOption(value); await page.waitForTimeout(80); };
+  const chooseLanguage = async value => {
+    await language().selectOption(value);
+    await page.waitForFunction(lang => document.querySelector('.monaco-editor')
+      ?.getAttribute('data-uri')?.includes('-' + lang + '.'), value);
+  };
   const key = (id, lang) => lang === 'python' ? `ai-tutor:draft:v1:${id}` : `ai-tutor:draft:v2:${id}:${lang}`;
   const codeFor = {
     python: '# QA Python 中文草稿\nclass Solution:\n    def twoSum(self, nums, target):\n        return []\n',
     java: '// QA Java 中文草稿\nclass Solution {\n    public int[] twoSum(int[] nums, int target) { return new int[0]; }\n}\n',
     c: '// QA C 中文草稿\n#include <stdlib.h>\nint* twoSum(int* nums, int n, int target, int* returnSize) {\n    *returnSize = 0;\n    return NULL;\n}\n',
     cpp: '// QA C++ 中文草稿\n#include <vector>\nclass Solution {\npublic:\n    std::vector<int> twoSum(std::vector<int>& nums, int target) { return {}; }\n};\n',
+  };
+  const waitForDraft = async text => {
+    const readVisibleDraft = expected => {
+      const root = document.querySelector('.monaco-editor');
+      const rendered = () => {
+        const lines = root?.querySelector('.view-lines');
+        if (!lines?.getClientRects().length || !root.isConnected) return false;
+        const content = root.innerText.replace(/\u00a0/g, ' ');
+        const actual = lines.innerText.replace(/\u00a0/g, ' ').trim();
+        if (!expected) return actual === '' && !!lines.querySelector('.view-line');
+        return actual.includes(expected) && content.includes(expected) ? content : false;
+      };
+      const value = rendered();
+      return value ? { content: value } : false;
+    };
+    // After a language switch the previous frame may already have text;
+    // require the exact language marker on a visible, settled editor.
+    const expected = text.split('\n')[0];
+    await (await page.waitForFunction(readVisibleDraft, expected)).dispose();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+    const result = await page.waitForFunction(readVisibleDraft, expected);
+    const { content } = await result.jsonValue();
+    await result.dispose();
+    return content;
   };
   const setCode = async (id, lang, text) => {
     await page.locator('.monaco-editor').click({ position: { x: 120, y: 65 } });
@@ -44,13 +72,19 @@ async (page) => {
   ensure(await page.locator('.capability-dimensions li').count() === 6, 'six complete dimension labels rendered');
   ensure(await page.getByText('样本不足 · 暂不判断强弱').isVisible(), 'empty profile warns insufficient evidence');
   ensure(await page.locator('.recharts-polar-grid-concentric-polygon').count() >= 4, 'radar has actual hexagonal 0–100 grid');
-  await page.screenshot({ path: 'outputs/phase3-capability-empty.png', fullPage: true });
+  await page.screenshot({ path: artifacts + '/phase3-capability-empty.png', fullPage: true });
   await page.getByRole('button', { name: '工作台', exact: true }).click();
   await chooseProblem(1);
   ensure(await language().inputValue() === 'python', 'Python remains default language');
   for (const lang of ['python', 'java', 'c', 'cpp']) {
     await chooseLanguage(lang);
     await setCode(1, lang, codeFor[lang]);
+    await waitForDraft(codeFor[lang]);
+    // Draft persistence is synchronous. Monaco paints a new model and loads
+    // its language tokens asynchronously. Wait for both before sampling.
+    await page.waitForFunction(keyword => [...document.querySelectorAll('.view-lines span')]
+      .some(span => span.textContent === keyword && getComputedStyle(span).color === 'rgb(198, 147, 216)'),
+      lang === 'c' ? 'int' : 'class');
     ensure(await page.locator('.monaco-editor').innerText().then(text => text.replace(/\u00a0/g, ' ').includes(`QA ${lang === 'cpp' ? 'C++' : lang === 'c' ? 'C' : lang === 'java' ? 'Java' : 'Python'}`)), `${lang} edited in real Monaco`);
     const uri = await page.locator('.monaco-editor').getAttribute('data-uri');
     const highlighted = await page.locator('.view-lines').evaluate((element, keyword) =>
@@ -63,18 +97,20 @@ async (page) => {
   for (const lang of ['python', 'java', 'c', 'cpp']) {
     await chooseLanguage(lang);
     ensure((await page.evaluate(k => localStorage.getItem(k), key(1, lang))).replace(/\r\n/g, '\n') === codeFor[lang], `${lang} draft survives problem/language switches`);
-    ensure((await page.locator('.monaco-editor').innerText()).includes('中文草稿'), `${lang} buffer restores unicode content`);
+    ensure((await waitForDraft(codeFor[lang])).includes('中文草稿'), `${lang} buffer restores unicode content`);
   }
   await page.reload(); await page.locator('.monaco-editor').waitFor();
   ensure(await language().inputValue() === 'cpp', 'language preference survives reload');
   for (const lang of ['python', 'java', 'c', 'cpp']) {
     await chooseLanguage(lang);
-    ensure((await page.locator('.monaco-editor').innerText()).includes('中文草稿'), `${lang} draft visible after reload`);
+    ensure((await waitForDraft(codeFor[lang])).includes('中文草稿'), `${lang} draft visible after reload`);
   }
   await chooseLanguage('c'); await setCode(1, 'c', '');
   await chooseLanguage('java'); await chooseLanguage('c');
+  await waitForDraft('');
   ensure((await page.locator('.monaco-editor .view-lines').innerText()).trim() === '', 'intentionally empty C draft survives language switch');
   await page.reload(); await page.locator('.monaco-editor').waitFor();
+  await waitForDraft('');
   ensure((await page.locator('.monaco-editor .view-lines').innerText()).trim() === '', 'intentionally empty C draft survives reload');
   await setCode(1, 'c', codeFor.c);
   for (const lang of ['python', 'java', 'c', 'cpp']) {
@@ -111,7 +147,12 @@ async (page) => {
     const request = await requestPromise;
     const confirmation = await page.evaluate(() => window.__phase3LastConfirmation);
     ensure(request.postDataJSON().language === lang && confirmation.includes({ python: 'Python 3', java: 'Java', c: 'C', cpp: 'C++' }[lang]), `self-report UI records ${id}/${lang} with language-specific confirmation`);
-    await page.waitForFunction(() => document.querySelector('.accept-control')?.disabled);
+    // Saving also disables the button. Require a successful write and the
+    // language-specific confirmation rendered after bootstrap has refreshed.
+    const response = await request.response();
+    ensure(response?.ok() && (await response.json()).ok,
+      `server acknowledges self-report ${id}/${lang} before the next exercise`);
+    await page.locator('.accept-control.is-accepted:disabled').waitFor();
   };
   await accept(1, 'python'); await accept(1, 'java'); await accept(217, 'c'); await accept(125, 'cpp');
   const completed = await boot();
@@ -123,8 +164,8 @@ async (page) => {
   await page.getByRole('button', { name: '学习路线', exact: true }).click();
   await page.getByRole('heading', { name: '算法能力画像', exact: true }).waitFor();
   ensure((await page.locator('.capability-dimensions').innerText()).includes('50%'), 'radar refreshes from actual accepted events');
-  await page.screenshot({ path: 'outputs/phase3-capability-desktop.png', fullPage: true });
-  await page.locator('.learning-overview').screenshot({ path: 'outputs/phase3-capability-detail.png' });
+  await page.screenshot({ path: artifacts + '/phase3-capability-desktop.png', fullPage: true });
+  await page.locator('.learning-overview').screenshot({ path: artifacts + '/phase3-capability-detail.png' });
   await page.locator('.recharts-radar-dot').first().hover();
   await page.locator('.capability-tooltip').waitFor();
   ensure((await page.locator('.capability-tooltip').innerText()).includes('2 / 4'), 'radar hover exposes actual completed/total data');
@@ -145,13 +186,13 @@ async (page) => {
   const mobileHeatmap = await page.locator('.activity-section').boundingBox();
   ensure(mobileProfile.y > mobileHeatmap.y, 'mobile overview stacks vertically');
   ensure(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'mobile dashboard has no horizontal page overflow');
-  await page.screenshot({ path: 'outputs/phase3-capability-mobile.png', fullPage: true });
+  await page.screenshot({ path: artifacts + '/phase3-capability-mobile.png', fullPage: true });
   await page.setViewportSize({ width: 1600, height: 1100 });
   await page.getByRole('button', { name: '工作台', exact: true }).click();
   await chooseProblem(1);
   await page.locator('.monaco-editor').waitFor();
   await chooseLanguage('java');
-  await page.screenshot({ path: 'outputs/phase3-java-workbench.png', fullPage: true });
+  await page.screenshot({ path: artifacts + '/phase3-java-workbench.png', fullPage: true });
   // A language change with identical text must still invalidate a pending result.
   await setCode(1, 'java', '// QA_SLOW identical language-switch source\n');
   const beforeStale = (await history()).records.length;

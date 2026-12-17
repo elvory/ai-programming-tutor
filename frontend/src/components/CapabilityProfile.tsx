@@ -15,7 +15,7 @@ const labelLines: Record<string, string[]> = {
 
 function AxisLabel({ x = 0, y = 0, payload }: { x?: number; y?: number; payload?: { value?: string } }) {
   const label = payload?.value || "";
-  return <text x={x} y={y} textAnchor="middle" fill="#9fb8af" fontSize={10}>
+  return <text x={x} y={y} textAnchor="middle" fill="var(--soft)" fontSize={11}>
     {(labelLines[label] || [label]).map((line, i) => <tspan key={line} x={x} dy={i ? 14 : -3}>{line}</tspan>)}
   </text>;
 }
@@ -37,11 +37,11 @@ export function CapabilityProfile({ data, problems, onSelect }: {
       <div className="capability-chart" role="img" aria-label="六边形题库完成度雷达图，范围0至100；详细数据见下方六维列表">
         <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 440, height: 300 }}>
           <RadarChart data={data.dimensions} cx="50%" cy="50%" outerRadius="62%">
-            <PolarGrid stroke="#304b44" gridType="polygon" />
+            <PolarGrid stroke="var(--edge)" gridType="polygon" />
             <PolarAngleAxis dataKey="label" tick={<AxisLabel />} />
-            <PolarRadiusAxis angle={90} domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} tick={{ fill: "#68877c", fontSize: 9 }} axisLine={false} />
-            <Radar name="完成度" dataKey="percentage" stroke="#56c79b" fill="#32a879" fillOpacity={0.27}
-              dot={{ r: 3, fill: "#7ce4b5", strokeWidth: 0 }} isAnimationActive={false} />
+            <PolarRadiusAxis angle={90} domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} tick={{ fill: "var(--muted)", fontSize: 11 }} axisLine={false} />
+            <Radar name="完成度" dataKey="percentage" stroke="var(--green)" fill="var(--green)" fillOpacity={0.27}
+              dot={{ r: 3, fill: "var(--green)", strokeWidth: 0 }} isAnimationActive={false} />
             <Tooltip content={({ active, payload }) => {
               const row = active && payload?.[0]?.payload as typeof data.dimensions[number] | undefined;
               return row ? <div className="capability-tooltip"><strong>{row.label}</strong>

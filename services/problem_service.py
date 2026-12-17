@@ -217,11 +217,11 @@ def search_problems(query="", difficulty=None, tags=None):
     ]
 
 
-def get_learning_route():
+def get_learning_route(problems=None, *, compact=False):
     """Eight ordered stages; a stage may be empty if the catalog lacks it."""
-    problems = load_problems()
+    problems = load_problems() if problems is None else problems
     return [
         {"id": stage, "title": title,
-         "problems": [problem for problem in problems if problem["stage"] == stage]}
+         "problems": [problem["id"] if compact else problem for problem in problems if problem["stage"] == stage]}
         for stage, title in enumerate(STAGE_TITLES, start=1)
     ]

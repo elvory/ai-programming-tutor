@@ -3,6 +3,8 @@ import { Check, ChevronRight, ListFilter, Search, X } from "lucide-react";
 import { api } from "../api";
 import type { Problem } from "../types";
 
+import { useDialogFocus } from "../useDialogFocus";
+
 interface Props {
   problems: Problem[];
   currentId: number;
@@ -17,6 +19,7 @@ export function LibraryDrawer({
   onSelect,
   onClose,
 }: Props) {
+  const dialog = useDialogFocus();
   const [query, setQuery] = useState("");
   const [difficulty, setDifficulty] = useState("");
   const [tags, setTags] = useState<string[]>([]);
@@ -30,7 +33,7 @@ export function LibraryDrawer({
       setError("");
       api
         .problems(query, difficulty, tags, controller.signal)
-        .then((data) => setResults(data.problems))
+        .then((data) => { if (!controller.signal.aborted) setResults(data.problems); })
         .catch((reason) => {
           if (reason.name !== "AbortError") setError(reason.message);
         })
@@ -53,6 +56,7 @@ export function LibraryDrawer({
     >
       <section
         className="library-drawer"
+        ref={dialog}
         role="dialog"
         aria-modal="true"
         aria-label="题库选择"
@@ -75,7 +79,8 @@ export function LibraryDrawer({
           <label className="search-field">
             <Search size={16} />
             <input
-              autoFocus
+              data-initial-focus
+              maxLength={128}
               placeholder="搜索题号、中文或英文题名"
               aria-label="搜索题目"
               value={query}
@@ -99,6 +104,7 @@ export function LibraryDrawer({
             {allTags.map((tag) => (
               <button
                 key={tag}
+                aria-pressed={tags.includes(tag)}
                 className={tags.includes(tag) ? "active" : ""}
                 onClick={() =>
                   setTags((previous) =>

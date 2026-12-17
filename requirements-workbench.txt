@@ -1,0 +1,7 @@
+# Minimal FastAPI/React backend. Docker and the external model are optional.
+-c constraints.txt
+fastapi==0.162.0
+starlette==1.7.0
+pydantic==2.13.4
+uvicorn==0.51.0
+python-dotenv==1.2.2

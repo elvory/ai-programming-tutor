@@ -2,6 +2,8 @@ import { useRef, useState } from "react";
 import { Download, FolderInput, RotateCcw, ShieldCheck, X } from "lucide-react";
 import { exportDrafts, importDrafts } from "../storage";
 
+import { useDialogFocus } from "../useDialogFocus";
+
 interface Props {
   problemIds: number[];
   onClose: () => void;
@@ -18,6 +20,7 @@ export function SettingsDialog({
   getUnsavedDrafts,
   getMemoryDrafts,
 }: Props) {
+  const dialog = useDialogFocus();
   const input = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
@@ -53,6 +56,7 @@ export function SettingsDialog({
     >
       <section
         className="settings-dialog"
+        ref={dialog}
         role="dialog"
         aria-modal="true"
         aria-label="工作台设置"
@@ -60,7 +64,7 @@ export function SettingsDialog({
         <header>
           <div>
             <strong>工作台设置</strong>
-            <p>把专注留给代码，把草稿妥善保留。</p>
+            <p>备份本地草稿与调整布局。</p>
           </div>
           <button
             className="icon-button"
@@ -102,6 +106,7 @@ export function SettingsDialog({
               const file = event.target.files?.[0];
               if (!file) return;
               try {
+                if (file.size > 16 * 1024 * 1024) throw new Error("备份超过 16 MiB，请分批导入。");
                 const result = importDrafts(
                   await file.text(),
                   problemIds,
@@ -138,7 +143,19 @@ export function SettingsDialog({
             </div>
           )}
           <div className="settings-section-title">工作台布局</div>
-          <p>面板宽度、测试区高度和编辑器字号会在此浏览器中记忆。</p>
+          <p>主题、面板宽度、测试区高度和字号会保存在浏览器。按 Esc 可退出全屏。</p>
+          <details className="shortcut-reference">
+            <summary>编辑器快捷键</summary>
+            <dl>
+              <dt><kbd>Ctrl + M</kbd></dt><dd>切换 Tab 缩进或移出编辑器</dd>
+              <dt><kbd>Ctrl + 空格</kbd></dt><dd>打开本地代码补全</dd>
+              <dt><kbd>Ctrl + /</kbd></dt><dd>切换行注释</dd>
+              <dt><kbd>Ctrl + F</kbd></dt><dd>查找当前代码</dd>
+              <dt><kbd>Ctrl + Enter</kbd></dt><dd>运行公开示例</dd>
+              <dt><kbd>Ctrl + Shift + Enter</kbd></dt><dd>运行本地测试</dd>
+            </dl>
+            <p>运行需要已适配的 Python 题目和就绪的 Docker 隔离环境。</p>
+          </details>
           <button className="secondary-button" onClick={onResetLayout}>
             <RotateCcw size={15} />
             恢复默认布局

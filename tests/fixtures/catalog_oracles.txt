@@ -1,0 +1,162 @@
+# Tiny-input test oracles, for Docker integration only. Each section is a
+# method body. The harness supplies the original signature and node types.
+# Several use exhaustive search on purpose. Never serve these as tutorial text.
+@@1
+for i, left in enumerate(nums):
+    for j in range(i):
+        if left + nums[j] == target:
+            return [i, j]
+@@217
+return any(nums.count(x) > 1 for x in nums)
+@@242
+return sorted(s) == sorted(t)
+@@49
+groups = {}
+for word in strs:
+    groups.setdefault(tuple(sorted(word)), []).insert(0, word)
+return list(reversed(groups.values()))
+@@125
+clean = "".join(ch for ch in s.lower() if ch.isalnum())
+return clean[::-1] == clean
+@@3
+return max(j-i for i in range(len(s)+1) for j in range(i, len(s)+1)
+           if len(set(s[i:j])) == j-i)
+@@11
+return max((i-j) * min(height[i], height[j])
+           for i in range(len(height)) for j in range(i))
+@@42
+return sum(min(max(height[:i+1]), max(height[i:])) - h for i, h in enumerate(height))
+@@20
+while any(pair in s for pair in ("{}", "[]", "()")):
+    s = s.replace("{}", "").replace("[]", "").replace("()", "")
+return s == ""
+@@704
+return nums.index(target) if target in nums else -1
+@@739
+return [next((j-i for j in range(i+1, len(temperatures)) if temperatures[j] > t), 0)
+        for i, t in enumerate(temperatures)]
+@@150
+import operator
+ops = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv}
+stack = []
+for token in tokens:
+    if token in ops:
+        b, a = stack.pop(), stack.pop()
+        stack.append(int(ops[token](a, b)))
+    else:
+        stack.append(int(token))
+return stack[0]
+@@206
+result = None
+while head:
+    result, head = ListNode(head.val, result), head.next
+return result
+@@21
+values = []
+for node in (list1, list2):
+    while node:
+        values.append(node.val)
+        node = node.next
+head = None
+for val in sorted(values, reverse=True):
+    head = ListNode(val, head)
+return head
+@@141
+seen = set()
+while head:
+    if head in seen:
+        return True
+    seen.add(head)
+    head = head.next
+return False
+@@19
+nodes = [ListNode(0, head)]
+while head:
+    nodes.append(head)
+    head = head.next
+nodes[-n-1].next = nodes[-n].next
+return nodes[0].next
+@@104
+return 0 if not root else 1 + max(self.maxDepth(root.left), self.maxDepth(root.right))
+@@226
+if root:
+    return TreeNode(root.val, self.invertTree(root.right), self.invertTree(root.left))
+@@102
+result = []
+layer = [root] if root else []
+while layer:
+    result.append([item.val for item in layer])
+    layer = [child for node in layer for child in (node.left, node.right) if child]
+return result
+@@98
+def inorder(n):
+    return inorder(n.left) + [n.val] + inorder(n.right) if n else []
+values = inorder(root)
+return sorted(set(values)) == values
+@@200
+def flood(i, j):
+    if 0 <= i < len(grid) and 0 <= j < len(grid[0]) and grid[i][j] == "1":
+        grid[i][j] = "0"
+        flood(i-1, j)
+        flood(i+1, j)
+        flood(i, j-1)
+        flood(i, j+1)
+        return 1
+    return 0
+return sum(flood(i, j) for i in range(len(grid)) for j in range(len(grid[0])))
+@@78
+from itertools import combinations
+return [list(entry) for i in range(len(nums)+1) for entry in combinations(nums, i)]
+@@46
+from itertools import permutations
+return [list(item) for item in permutations(nums)]
+@@994
+fresh = {(i,j) for i,row in enumerate(grid) for j,n in enumerate(row) if n == 1}
+rotten = {(i,j) for i,row in enumerate(grid) for j,n in enumerate(row) if n == 2}
+minutes = 0
+while fresh:
+    turn = {(i,j) for i,j in fresh if any(abs(i-a)+abs(j-b)==1 for a,b in rotten)}
+    if not turn:
+        return -1
+    rotten.update(turn)
+    fresh.difference_update(turn)
+    minutes += 1
+return minutes
+@@53
+return max(sum(nums[i:j]) for i in range(len(nums)) for j in range(i+1, len(nums)+1))
+@@55
+def reach(i):
+    return i >= len(nums)-1 or any(reach(i+d) for d in range(1, nums[i]+1))
+return reach(0)
+@@45
+def cost(i):
+    if i >= len(nums)-1:
+        return 0
+    return 1 + min((cost(i+d) for d in range(1, nums[i]+1)), default=99999)
+return cost(0)
+@@56
+out = []
+for a, b in sorted(intervals):
+    if out and out[-1][1] >= a:
+        out[-1][1] = max(b, out[-1][1])
+    else:
+        out.append([a,b])
+return out[::-1]
+@@70
+from math import comb
+return sum(comb(n-i, i) for i in range(n//2 + 1))
+@@198
+return max(sum(x for i,x in enumerate(nums) if (1 << i) & bits)
+           for bits in range(2**len(nums)) if not bits & (bits << 1))
+@@322
+amounts = {0}
+for count in range(amount+1):
+    if amount in amounts:
+        return count
+    amounts = {x+c for x in amounts for c in coins if x+c <= amount}
+return -1
+@@1143
+from itertools import combinations
+def subsequences(text):
+    return {v for i in range(len(text)+1) for v in combinations(text,i)}
+return max(map(len, subsequences(text1) & subsequences(text2)))

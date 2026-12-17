@@ -1,0 +1,269 @@
+/* Workbench hierarchy: mint marks local work, iris marks tutoring. */
+:root {
+  --tutor: #c4bdff;
+  --tutor-action: #afa6ff;
+  --tutor-on-action: #17132f;
+  --tutor-hover: #cac4ff;
+  --tutor-surface: #242442;
+  --tutor-line: #625d96;
+  --kbd-focus: #a2d7ff;
+}
+:root[data-theme="light"] {
+  --tutor: #4e3da8;
+  --tutor-action: #5948bd;
+  --tutor-on-action: #fff;
+  --tutor-hover: #44339f;
+  --tutor-surface: #f1efff;
+  --tutor-line: #c1b8f5;
+  --kbd-focus: #0b64b3;
+}
+
+/* Keep the question and its actions on a single, scannable line. */
+.app-header { border-color: var(--border); }
+.brand strong { letter-spacing: -.2px; }
+.brand-mark { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }
+.main-nav { height: 33px; align-items: stretch; }
+.main-nav button { font-size: 13px; border-radius: 7px; }
+.header-right { gap: 7px; }
+.header-right .icon-button, .problem-navigation .icon-button { width: 31px; height: 31px; }
+.local-indicator { margin-right: 8px; }
+.library-trigger {
+  border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px;
+  background: var(--panel-alt); color: var(--text); font-weight: 600; font-size: 13px;
+}
+.problem-position {
+  font: 12px/1.6 Consolas, monospace; color: var(--muted);
+  white-space: nowrap; padding-inline: 5px 10px; border-right: 1px solid var(--border);
+}
+.toolbar-problem-title { font-size: 15px; font-weight: 600; color: var(--text); }
+.toolbar-difficulty { font-size: 12px; }
+.toolbar-actions :is(.diagnose-button,.submission-button) {
+  font-size: 13px; padding-block: 6px; border-radius: 6px;
+}
+.toolbar-actions .submission-button { background: var(--panel); border-color: var(--border); }
+.toolbar-actions .diagnose-button {
+  background: var(--tutor-surface); color: var(--tutor); border-color: var(--tutor-line);
+}
+.toolbar-actions .diagnose-button:hover:not(:disabled) {
+  background: var(--tutor-action); color: var(--tutor-on-action);
+}
+.mobile-cost { display: none; }
+.app-shell :is(button, a, select, textarea, input, [role="separator"]):focus-visible {
+  outline: 2px solid var(--kbd-focus); outline-offset: -2px;
+}
+.app-shell :is(.start-guidance, .local-run, .save-review):focus-visible {
+  outline-color: var(--bg); outline-offset: -4px;
+}
+.app-shell .split-handle:focus-visible { outline-offset: 0; }
+.panel { border-radius: 9px; }
+.panel-tabs > button.active { font-weight: 600; }
+.panel .icon-button { min-width: 30px; min-height: 30px; }
+.panel-tabs > button:not(.icon-button):hover { color: var(--text); }
+.split-handle > span { opacity: .75; }
+.workspace-grid > .split-handle:hover > span { height: 40px; }
+
+.statement { padding-top: 18px; }
+.statement h1 { font-size: clamp(20px, 6.3cqw, 25px); }
+.statement .english-title { margin: 3px 0 11px; font-size: 13px; }
+.statement .tag-list > span { padding-block: 0; }
+.rewrite-action {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 2px 7px; border-block: 1px solid var(--border); padding: 6px 0;
+}
+.start-rewrite {
+  display: inline-flex; align-items: center; gap: 6px; font-weight: 600;
+  color: var(--green); padding: 5px 0; min-height: 33px; font-size: 13px;
+}
+.start-rewrite:hover { text-decoration: underline; text-underline-offset: 4px; }
+.rewrite-action small { font-size: 12px; color: var(--muted); }
+.statement .example-code { border-left-color: var(--green-line); }
+.statement .section-label { margin-top: 18px; margin-bottom: 10px; }
+
+.code-title { font-size: 13px; font-weight: 600; }
+.code-heading .file-path { font: 12px/1.6 Consolas, monospace; }
+.code-heading .compact-read-mode { display: none; }
+.compact-read-mode[aria-pressed="true"] { color: var(--warn); background: var(--warn-soft); }
+.editor-toolbar .language-select {
+  gap: 5px; color: var(--text); padding: 1px 7px; border-radius: 5px;
+  background: var(--panel-alt); border: 1px solid var(--border);
+}
+.editor-toolbar .language-select select { color: var(--text); font-weight: 600; padding-right: 3px; }
+.editor-toolbar .mode-select { color: var(--muted); }
+.editor-toolbar .execution-run-button:disabled {
+  color: var(--muted); background: var(--panel-alt); border-color: var(--border);
+  opacity: 1; cursor: not-allowed; font-weight: 400;
+}
+.editor-status > span.draft-caution { color: var(--warn); }
+.toggle-tests[aria-expanded="false"] svg { transform: rotate(180deg); }
+.test-panel .panel-tabs .toggle-tests { padding: 0; }
+.test-panel .panel-tabs > button.active { color: var(--text); }
+.test-panel .panel-tabs > button.active::after { display: block; }
+.test-values { grid-template-columns: minmax(0, 1fr) minmax(0, .5fr); }
+.test-values pre { padding: 5px 9px; color: var(--text); background: var(--panel-alt); }
+.not-run-label { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.case-tabs button.active { color: var(--green); background: var(--green-dim); font-weight: 600; }
+.case-tabs button:hover:not(.active) { background: var(--panel-alt); }
+.app-shell:has(.fullscreen-mode) > :is(.app-header, .workspace-toolbar, .app-statusbar) { display: none; }
+.workspace-grid.fullscreen-mode { padding: 0; }
+.fullscreen-mode .code-panel { border-radius: 0; }
+
+/* The active hint is the only highlighted card. Earlier clues stay readable. */
+.assistant-heading { background: var(--panel); }
+.assistant-heading .assistant-logo {
+  color: var(--tutor); background: var(--tutor-surface); border-color: var(--tutor-line);
+}
+.assistant-heading > div > span, .assistant-footer { color: var(--muted); }
+.assistant-heading .icon-button { margin-right: 0; }
+.ai-tabs { background: var(--panel); }
+.ai-tabs > button.active, .ai-tabs > button.active svg { color: var(--tutor); }
+.ai-tabs > button.active::after { background: var(--tutor); }
+.coach-intro .eyebrow { display: flex; align-items: center; gap: 6px; color: var(--tutor); }
+.coach-intro h2 { line-height: 1.55; margin: 7px 0 12px; }
+.coach-intro textarea { min-height: 68px; }
+.coach-intro .coach-fine { display: flex; gap: 5px; align-items: baseline; }
+.coach-intro .coach-fine svg { flex-shrink: 0; transform: translateY(1px); }
+.coach-actions .check-local { color: var(--green); background: var(--green-dim); border-color: var(--green-line); }
+.coach-actions .check-local:hover:not(:disabled) { color: var(--accent-text); background: var(--accent); }
+.hint-steps strong { font-size: 13px; }
+.hint-steps > div > span {
+  color: var(--muted); background: var(--panel-alt); border-color: var(--border);
+}
+.hint-steps > div:not(:last-child)::after { border-left-color: var(--edge); }
+.hint-steps p { color: var(--soft); }
+.assistant-content .diagnosis-status { margin-bottom: 11px; gap: 6px; flex-wrap: wrap; }
+.diagnosis-summary { padding-bottom: 14px; }
+.diagnosis-summary h3 { margin: 0 0 7px; }
+.diagnosis-summary p { margin-top: 9px; }
+.hints-divider { padding: 12px 0 7px; font-size: 13px; font-weight: 600; color: var(--text); }
+.hints-divider small { font-size: 12px; color: var(--tutor); }
+.hint-progress { display: flex; gap: 5px; margin-bottom: 12px; }
+.hint-progress span { height: 4px; border-radius: 2px; flex: 1; background: var(--border); }
+.hint-progress .reached { background: var(--tutor-action); }
+.revealed-hints { gap: 9px; }
+.hint-card { background: var(--panel-alt); border-color: var(--border); border-radius: 8px; }
+.hint-card > div, .hint-card > div > svg, .hint-card .hint-number { color: var(--muted); }
+.hint-card .hint-number { font-family: Consolas, monospace; }
+.hint-card p { color: var(--soft); margin-top: 6px; }
+.hint-card[aria-current] { background: var(--tutor-surface); border-color: var(--tutor-line); }
+.hint-card[aria-current] > div, .hint-card[aria-current] > div > svg,
+.hint-card[aria-current] .hint-number { color: var(--tutor); }
+.hint-card[aria-current] p { color: var(--text); }
+.hint-card:focus-visible { outline: 2px solid var(--kbd-focus); outline-offset: 2px; }
+.next-hint-button {
+  margin: 10px 0 0; background: var(--tutor-action); color: var(--tutor-on-action);
+  border-color: var(--tutor-action); font-weight: 600;
+}
+.next-hint-button:not(:disabled):hover { background: var(--tutor-hover); }
+.next-hint-button > span { color: inherit; }
+.next-hint-button:disabled {
+  background: transparent; border-color: transparent; color: var(--muted);
+  opacity: 1; justify-content: center; padding-block: 2px;
+}
+.expanded-analysis { margin: 6px 0 0; color: var(--text); }
+.expanded-analysis h4 { font-size: 14px; margin: 0 0 5px; }
+.expanded-analysis p { white-space: pre-wrap; line-height: 1.8; color: var(--soft); }
+
+/* A panel may be narrow on a large monitor after a manual split. */
+@container (max-width: 410px) {
+  .code-heading .compact-read-mode { display: inline-flex; }
+  .code-heading { padding-inline: 7px; gap: 5px; }
+  .code-heading .toolbar-icons { gap: 0; }
+  .test-panel .panel-tabs > button:not(.icon-button) { padding-inline: 5px; font-size: 12px; }
+  .editor-toolbar .language-select { padding-inline: 4px; gap: 2px; }
+  .editor-toolbar .execution-run-button { padding-inline: 5px; gap: 4px; }
+}
+@container (max-width: 355px) {
+  .panel-tabs > button:not(.icon-button) { padding-inline: 6px; gap: 4px; }
+  .coach-actions button { padding-inline: 7px; gap: 5px; }
+  .coach-actions .start-guidance > svg:last-child { display: none; }
+}
+@container (max-width: 320px) {
+  .code-heading .font-control span, .panel-tabs > button:not(.icon-button) svg { display: none; }
+  .editor-toolbar { padding-inline: 5px; gap: 3px; }
+  .editor-toolbar .language-select select { padding-right: 0; }
+  .editor-toolbar .execution-run-button { padding-inline: 4px; gap: 3px; }
+  .test-panel .panel-tabs { padding-inline: 3px; }
+  .test-panel .panel-tabs .not-run-label { font-size: 11px; padding-right: 0; }
+}
+@container (max-width: 270px) {
+  .code-heading .code-title, .execution-run-button svg, .rewrite-action small { display: none; }
+  .assistant-heading { padding-inline: 7px; gap: 6px; }
+  .coach-actions button { flex-basis: 100%; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .workspace-grid:not(.left-collapsed) { --left-size: clamp(235px, 32vw, 310px) !important; }
+  .workspace-grid:not(.right-collapsed) { --right-size: clamp(265px, 34vw, 340px) !important; }
+  .workspace-grid:not(.fullscreen-mode) {
+    grid-template-columns: var(--left-size) 6px minmax(0, 1fr) 6px var(--right-size);
+  }
+  .workspace-grid > .split-handle { display: none; }
+  .workspace-grid:not(.fullscreen-mode) > .code-panel { grid-column: 3; }
+  .workspace-grid > :is(.assistant-panel, .right-restore) { grid-column: 5; }
+  .problem-position { display: none; }
+  .toolbar-problem-title { font-size: 14px; }
+}
+@media (max-width: 767px) {
+  .app-header { height: 46px; }
+  .main-nav button { font-size: 12px; }
+  .header-right { gap: 2px; }
+  .header-right .icon-button { width: 31px; height: 33px; }
+  .workspace-toolbar { height: 46px; min-height: 46px; }
+  .workspace-toolbar .problem-navigation > .icon-button { min-width: 28px; width: 28px; height: 32px; }
+  .problem-position { display: none; }
+  .toolbar-problem-title { font-size: 13px; max-width: none; }
+  .library-trigger { font-size: 12px; gap: 4px; padding: 5px; }
+  .toolbar-actions .submission-button { height: 32px; min-width: 31px; }
+  .toolbar-actions .diagnose-button { min-height: 32px; line-height: 1.2; }
+  .toolbar-actions .diagnose-button:has(.mobile-cost) { padding-block: 3px; }
+  .mobile-cost { display: block; margin-top: 1px; font-size: 10px; font-weight: normal; }
+  .assistant-heading { height: 49px; }
+  .problem-panel [data-side-toggle] { display: none; }
+  .assistant-footer, .panel-bottom { display: none; }
+  .mobile-panel-nav { padding-inline: 8px; }
+  .mobile-panel-nav button { flex: 1; padding-inline: 4px; justify-content: center; font-size: 13px; }
+  .mobile-panel-nav button.active { color: var(--green); font-weight: 600; background: var(--green-dim); }
+  .mobile-panel-nav button.active:last-child { color: var(--tutor); background: var(--tutor-surface); }
+  .mobile-panel-nav button.active:last-child::after { background: var(--tutor-action); }
+}
+@media (max-width: 360px) {
+  .workspace-toolbar .problem-navigation { gap: 0; }
+  .toolbar-actions .diagnose-button > svg, .library-trigger > svg { display: none; }
+  .toolbar-actions { gap: 4px; }
+}
+@media (max-height: 800px) and (min-width: 768px) {
+  .app-header { height: 46px; }
+  .workspace-toolbar { height: 45px; min-height: 45px; }
+  .assistant-footer, .panel-bottom { display: none; }
+  .assistant-content { padding-block: 14px; }
+  .coach-intro textarea { height: 76px; }
+}
+
+.tab-behavior { padding: 1px 4px; min-height: 21px; border-radius: 3px; color: var(--muted); }
+.tab-behavior:hover, .tab-behavior[aria-pressed="true"] { color: var(--green); background: var(--green-dim); }
+.shortcut-reference { margin-block: 10px; color: var(--soft); }
+.shortcut-reference summary { cursor: pointer; color: var(--text); }
+.shortcut-reference dl {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 12px;
+  margin: 10px 0; font-size: 12px;
+}
+.shortcut-reference dd { margin: 0; }
+.shortcut-reference kbd {
+  font: inherit; color: var(--text); background: var(--panel-alt); padding: 2px 5px;
+  border-radius: 4px; border: 1px solid var(--border);
+}
+@container (max-width: 360px) {
+  .editor-status { padding-inline: 7px; gap: 4px; }
+  .editor-status span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  .tab-behavior { white-space: nowrap; }
+}
+
+.plain-editor { height: 100%; display: flex; flex-direction: column; }
+.plain-editor p {
+  color: var(--warn); background: var(--warn-soft); line-height: 1.5;
+  font-size: 12px; padding: 7px 11px;
+}
+.plain-editor textarea {
+  flex: 1; resize: none; min-height: 65px; min-width: 0; color: var(--text);
+  background: var(--monaco); border: none; font-family: Consolas, monospace;
+  line-height: 1.6; white-space: pre; tab-size: 4; padding: 12px 14px;
+}

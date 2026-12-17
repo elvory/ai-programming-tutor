@@ -1,52 +1,15 @@
-"""M1: one public Two Sum example, independently checked outside the container.
-
-The bootstrap is transported as a fixed argument to the container interpreter.
-It never runs on the host. The result envelope is an untrusted candidate channel,
-not authentication of a verdict, runtime, or memory measurement.
-"""
+"""Transport and grading for server-selected Python exercises."""
 import copy
 import json
 import math
+from pathlib import Path
 
+from backend.execution.comparison import mismatch
+from backend.execution.suites import SUITES
 
 RESULT_PREFIX = "\x1eAI_TUTOR_RESULT_V1:"
-
-BOOTSTRAP = r'''
-import json
-import os
-import resource
-import sys
-from typing import List, Optional
-
-resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-resource.setrlimit(resource.RLIMIT_FSIZE, (16 * 1024 * 1024, 16 * 1024 * 1024))
-_write = os.write
-_dumps = json.dumps
-_compile = compile
-_exec = exec
-_prefix = "\x1eAI_TUTOR_RESULT_V1:"
-
-def emit(kind, **fields):
-    payload = _dumps(dict(kind=kind, **fields), ensure_ascii=True, allow_nan=False)
-    _write(1, ("\n" + _prefix + payload + "\n").encode("utf-8"))
-
-payload = json.loads(sys.stdin.buffer.read(524289))
-try:
-    compiled = _compile(payload["code"], "solution.py", "exec")
-except (SyntaxError, ValueError, OverflowError) as error:
-    emit("compile_error", message=str(error))
-    sys.exit(1)
-
-try:
-    scope = {"__name__": "__submission__", "List": List, "Optional": Optional}
-    _exec(compiled, scope)
-    data = payload["input"]
-    value = scope["Solution"]().twoSum(data["nums"], data["target"])
-    emit("return", value=value)
-except BaseException as error:
-    emit("runtime_error", message=type(error).__name__ + ": " + str(error))
-    sys.exit(1)
-'''
+# Read as data only. The sole interpreter for this file is inside Docker.
+BOOTSTRAP = Path(__file__).with_name("python_driver.txt").read_text(encoding="utf-8")
 
 
 def _invalid_constant(_value):
@@ -72,10 +35,18 @@ def _bounded_value(value):
             return False
         if isinstance(current, float) and not math.isfinite(current):
             return False
+        if type(current) is int and current.bit_length() > 1024:
+            return False
+        if isinstance(current, str):
+            try:
+                current.encode("utf-8")
+            except UnicodeEncodeError:
+                return False
         if isinstance(current, list):
             pending.extend((child, depth + 1) for child in current)
         elif isinstance(current, dict):
             pending.extend((child, depth + 1) for child in current.values())
+            pending.extend((key, depth + 1) for key in current)
     return True
 
 
@@ -105,52 +76,79 @@ def parse_result(stdout, stderr, exit_code):
                       error_message="Python 语法检查失败。" if kind == "compile_error" else "Python 程序运行失败。",
                       error_code="PYTHON_SYNTAX_ERROR" if kind == "compile_error" else "PYTHON_RUNTIME_ERROR")
         # This text is student-controlled and already stream-size bounded.
+        if kind == "runtime_error":
+            if type(envelope.get("case_index")) is int:
+                result["case_index"] = envelope["case_index"]
+            exception = envelope.get("exception")
+            if exception in ("IndexError", "TypeError", "KeyError", "AttributeError", "ValueError",
+                             "ZeroDivisionError", "NameError", "RecursionError", "OverflowError"):
+                result["exception"] = exception
         message = envelope.get("message")
         if isinstance(message, str):
             result["stderr"] = (stderr + "\n" + message).strip()[:65536]
     return result
 
 
-class TwoSumAdapter:
-    """The existing catalog's single public example, not a hidden judge suite."""
-    problem_id = 1
-    slug = "two-sum"
-    suite_version = "two-sum-public-example-v1"
-    _input = {"nums": [4, 1, 6], "target": 7}
-    _expected = [1, 2]
+class PythonAdapter:
+    """Dispatch by catalog ID and slug. One container, one wall-clock budget per batch."""
+
+    def __init__(self, problem_id, scope):
+        self.problem_id = problem_id
+        self.suite = SUITES[problem_id]
+        self.slug = self.suite.slug
+        self.scope = scope
+        self.multiple = scope == "local_tests"
+        self.suite_version = self.slug + ("-local-v1" if self.multiple else "-public-example-v1")
+        self.rows = copy.deepcopy(self.suite.rows[1:] if self.multiple else self.suite.rows[:1])
+
+    def _inputs(self, row):
+        return copy.deepcopy(dict(zip(self.suite.parameters.split(), row[2:], strict=True)))
 
     @property
     def case_input(self):
-        return copy.deepcopy(self._input)
+        inputs = [self._inputs(row) for row in self.rows]
+        if self.problem_id == 1 and not self.multiple:
+            return inputs[0]
+        return {"method": self.suite.method, "cases": inputs, "multiple": self.multiple}
 
-    def not_run(self):
-        return self._report(None, False, "not_run", "not_run", executed=0)
+    def not_run(self, failed_index=None, exception=None):
+        return self._report(None, failed_index, exception)
 
     def judge(self, candidate):
-        error = None
-        if not isinstance(candidate, list) or len(candidate) != 2:
-            error = "invalid_index_count"
-        elif any(type(index) is not int for index in candidate):
-            error = "invalid_index_type"
-        elif any(index < 0 or index >= len(self._input["nums"]) for index in candidate):
-            error = "index_out_of_range"
-        elif candidate[0] == candidate[1]:
-            error = "reused_index"
-        elif sum(self._input["nums"][index] for index in candidate) != self._input["target"]:
-            error = "wrong_sum"
-        passed = error is None
-        return self._report(candidate, passed, "passed" if passed else "failed", error, executed=1)
+        values = candidate if self.multiple else [candidate]
+        if not isinstance(values, list) or len(values) != len(self.rows):
+            return self._report(None, protocol_error=True)
+        return self._report(values)
 
-    def _report(self, actual, passed, status, error, *, executed):
-        return {"scope": "public_examples", "suite_version": self.suite_version,
-                "passed": int(passed), "total": 1, "executed": executed,
-                "all_passed": passed, "official_accepted": False,
-                "cases": [{"case_id": "example-1", "input": self.case_input,
-                           "expected": self._expected[:], "actual": actual,
-                           "passed": passed, "status": status, "error_type": error}]}
+    def _report(self, values, failed_index=None, exception=None, protocol_error=False):
+        cases = []
+        for index, row in enumerate(self.rows):
+            inputs = self._inputs(row)
+            actual = None if values is None else values[index]
+            error = "not_run"
+            if values is not None:
+                error = mismatch(self.suite.comparison, inputs, row[1], actual)
+            elif failed_index == index:
+                error = exception or "runtime_error"
+            passed = error is None
+            cases.append({
+                "case_id": ("local-" if self.multiple else "example-") + str(index + 1),
+                "focus": row[0], "input": inputs, "expected": copy.deepcopy(row[1]), "actual": actual,
+                "passed": passed, "status": "not_run" if values is None else "passed" if passed else "failed",
+                "error_type": error,
+            })
+        passed = sum(item["passed"] for item in cases)
+        return {"scope": self.scope, "suite_version": self.suite_version, "passed": passed,
+                "total": len(cases), "executed": len(cases) if values is not None else 0,
+                "all_passed": bool(cases) and passed == len(cases), "official_accepted": False,
+                "invalid_batch": protocol_error, "cases": cases}
 
 
-def get_adapter(problem_id, slug="two-sum"):
-    if type(problem_id) is not int or problem_id != 1 or slug != "two-sum":
-        raise ValueError("M1 暂仅支持 Python 两数之和的公开示例运行，当前题目尚未适配。")
-    return TwoSumAdapter()
+def supports(problem_id, slug):
+    return type(problem_id) is int and problem_id in SUITES and SUITES[problem_id].slug == slug
+
+
+def get_adapter(problem_id, slug="two-sum", scope="public_examples"):
+    if not supports(problem_id, slug) or scope not in ("public_examples", "local_tests"):
+        raise ValueError("题目或测试范围尚未适配。")
+    return PythonAdapter(problem_id, scope)

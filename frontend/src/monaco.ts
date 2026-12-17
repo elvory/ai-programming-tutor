@@ -3,6 +3,16 @@ import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import "monaco-editor/esm/vs/basic-languages/python/python.contribution";
 import "monaco-editor/esm/vs/basic-languages/java/java.contribution";
 import "monaco-editor/esm/vs/basic-languages/cpp/cpp.contribution";
+// editor.api provides the model, not the actions. Include only the local commands
+// we expose, rather than the full editor bundle and remote language services.
+import "monaco-editor/esm/vs/editor/contrib/bracketMatching/browser/bracketMatching.js";
+import "monaco-editor/esm/vs/editor/contrib/comment/browser/comment.js";
+import "monaco-editor/esm/vs/editor/contrib/find/browser/findController.js";
+import "monaco-editor/esm/vs/editor/contrib/folding/browser/folding.js";
+import "monaco-editor/esm/vs/editor/contrib/indentation/browser/indentation.js";
+import "monaco-editor/esm/vs/editor/contrib/snippet/browser/snippetController2.js";
+import "monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController.js";
+import "monaco-editor/esm/vs/editor/contrib/wordOperations/browser/wordOperations.js";
 import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
 
 (
@@ -11,11 +21,21 @@ import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
   getWorker: () => new EditorWorker(),
 };
 loader.config({ monaco });
+// The basic tokenizers provide brackets but no indentation rules. Monaco ignores
+// braces in tokenized comments and strings. Never infer Python block structure.
+for (const language of ["java", "c", "cpp"]) {
+  monaco.languages.setLanguageConfiguration(language, {
+    indentationRules: {
+      increaseIndentPattern: /[{][^{}]*$/,
+      decreaseIndentPattern: /^\s*[}]/,
+    },
+  });
+}
 monaco.editor.defineTheme("tutor-dark", {
   base: "vs-dark",
   inherit: true,
   rules: [
-    { token: "comment", foreground: "657383", fontStyle: "italic" },
+    { token: "comment", foreground: "8FA3B9", fontStyle: "italic" },
     { token: "keyword", foreground: "C693D8" },
     { token: "string", foreground: "CDB68E" },
     { token: "number", foreground: "9CC9AB" },
@@ -25,7 +45,7 @@ monaco.editor.defineTheme("tutor-dark", {
   colors: {
     "editor.background": "#14191F",
     "editor.foreground": "#CCD5E0",
-    "editorLineNumber.foreground": "#4D5968",
+    "editorLineNumber.foreground": "#8293A8",
     "editorLineNumber.activeForeground": "#BBC9DA",
     "editor.lineHighlightBackground": "#1B222B",
     "editor.selectionBackground": "#2C4659",
@@ -33,6 +53,27 @@ monaco.editor.defineTheme("tutor-dark", {
     "editorIndentGuide.background1": "#252F3C",
     "editorWidget.background": "#1B2430",
     "editorWidget.border": "#334155",
+  },
+});
+monaco.editor.defineTheme("tutor-light", {
+  base: "vs",
+  inherit: true,
+  rules: [
+    { token: "comment", foreground: "53687E", fontStyle: "italic" },
+    { token: "keyword", foreground: "7D329E" },
+    { token: "string", foreground: "975115" },
+    { token: "number", foreground: "046C54" },
+    { token: "identifier", foreground: "253649" },
+    { token: "type.identifier", foreground: "006A67" },
+  ],
+  colors: {
+    "editor.background": "#FFFFFF",
+    "editor.foreground": "#233547",
+    "editor.lineHighlightBackground": "#F2F7FA",
+    "editorLineNumber.foreground": "#63768C",
+    "editorLineNumber.activeForeground": "#213B51",
+    "editor.selectionBackground": "#CFEAE2",
+    "editorCursor.foreground": "#007A5D",
   },
 });
 monaco.languages.registerCompletionItemProvider("python", {
@@ -132,3 +173,4 @@ Object.entries(languageSnippets).forEach(([language, snippets]) => {
   });
 });
 export { monaco };
+export { default as LocalEditor } from "@monaco-editor/react";

@@ -6,6 +6,7 @@ import {
   FileText,
   History,
   PanelLeftClose,
+  NotebookPen,
 } from "lucide-react";
 import { api } from "../api";
 import type { DisplayRow, Language, Problem } from "../types";
@@ -14,25 +15,32 @@ import { LANGUAGES } from "../languages";
 interface Props {
   problem: Problem;
   accepted: boolean;
+  saving?: boolean;
   overallAccepted?: boolean;
   language?: Language;
   refreshKey: number;
   onCollapse: () => void;
   onAccept: () => void;
+  onRewrite?: () => void;
 }
 export function ProblemPanel({
   problem,
   accepted,
+  saving = false,
   overallAccepted = accepted,
   language = "python",
   refreshKey,
   onCollapse,
   onAccept,
+  onRewrite,
 }: Props) {
   const [tab, setTab] = useState("description");
   const [activities, setActivities] = useState<DisplayRow[]>([]);
   const [historyError, setHistoryError] = useState("");
+  const [pending, setPending] = useState(false);
   useEffect(() => {
+    if (tab !== "submissions") return;
+    setPending(true);
     setHistoryError("");
     setActivities([]);
     let current = true;
@@ -43,15 +51,16 @@ export function ProblemPanel({
       })
       .catch((error) => {
         if (current) setHistoryError(error.message);
-      });
+      }).finally(() => { if (current) setPending(false); });
     return () => {
       current = false;
     };
-  }, [problem.id, refreshKey]);
+  }, [problem.id, refreshKey, tab]);
   return (
     <section className="panel problem-panel" aria-label="题目面板">
       <div className="panel-tabs">
         <button
+          aria-pressed={tab === "description"}
           className={tab === "description" ? "active" : ""}
           onClick={() => setTab("description")}
         >
@@ -59,6 +68,7 @@ export function ProblemPanel({
           题目描述
         </button>
         <button
+          aria-pressed={tab === "solutions"}
           className={tab === "solutions" ? "active" : ""}
           onClick={() => setTab("solutions")}
         >
@@ -66,6 +76,7 @@ export function ProblemPanel({
           题解
         </button>
         <button
+          aria-pressed={tab === "submissions"}
           className={tab === "submissions" ? "active" : ""}
           onClick={() => setTab("submissions")}
         >
@@ -75,6 +86,7 @@ export function ProblemPanel({
         <button
           className="icon-button push-right"
           onClick={onCollapse}
+          data-side-toggle="problem"
           title="折叠题目面板"
           aria-label="折叠题目面板"
         >
@@ -84,7 +96,6 @@ export function ProblemPanel({
       <div className="panel-scroll statement">
         {tab === "description" && (
           <>
-            <div className="problem-kicker">LEETCODE · 精选题库</div>
             <h1>
               {problem.id}. {problem.title_zh}
             </h1>
@@ -126,6 +137,12 @@ export function ProblemPanel({
             <div className="statement-copy">
               <p>{problem.summary}</p>
             </div>
+            {onRewrite && <div className="rewrite-action">
+              <button className="start-rewrite" onClick={onRewrite} aria-describedby="rewrite-description">
+                <NotebookPen size={15} /> 从模板单独复写
+              </button>
+              <small id="rewrite-description">保留原稿</small>
+            </div>}
             <div className="section-label">示例</div>
             {problem.examples.map((example, i) => (
               <div className="example" key={i}>
@@ -167,7 +184,7 @@ export function ProblemPanel({
             <button
               className={`accept-control ${accepted ? "is-accepted" : ""}`}
               onClick={onAccept}
-              disabled={accepted}
+              disabled={accepted || saving}
             >
               <Check size={14} />
               {accepted ? "已确认在 LeetCode 通过" : "标记 LeetCode 已通过"}
@@ -193,7 +210,8 @@ export function ProblemPanel({
           <>
             <div className="section-label">本题学习活动</div>
             {historyError && <div className="inline-error">{historyError}</div>}
-            {!historyError && activities.length === 0 && (
+            {pending && <p role="status">正在读取活动…</p>}
+            {!pending && !historyError && activities.length === 0 && (
               <div className="empty-state">
                 <History size={28} />
                 <h3>从第一次练习开始</h3>
@@ -203,13 +221,14 @@ export function ProblemPanel({
                 </p>
               </div>
             )}
-            {activities.map((item, i) => (
+            {[...activities].reverse().map((item, i) => (
               <article className="activity-item" key={i}>
                 <div>
                   <span className="activity-dot" />
                   <b>{item["活动类型"]}</b>
                 </div>
                 <p>{item["提交日期"]}</p>
+                {item["运行依据"] !== "未关联" && <p>{item["运行依据"]}</p>}
                 <small>
                   {item["语言"] || "语言未记录"} · {item["错误类型"]} · {item["Hint 使用情况"]}
                 </small>

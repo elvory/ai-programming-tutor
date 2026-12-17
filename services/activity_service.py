@@ -1,18 +1,14 @@
-"""Submission and self-reported acceptance events, independent of diagnoses.
-
-JSON writes are atomic and serialized within one Python process. Separate
-processes need external coordination; replacement alone cannot prevent a lost
-read/modify/write update across processes.
-"""
+"""Local submission, review and self-reported acceptance events."""
 
 from datetime import date, datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
-import tempfile
 from threading import Lock
-from time import sleep
 from uuid import uuid4
+
+from services.hint_trace import validate_hint_trace
+from services.json_store import read_list, replace_list, transaction
 
 from services.language_service import LANGUAGES, validate_language
 
@@ -20,26 +16,45 @@ from services.language_service import LANGUAGES, validate_language
 FILE_PATH = Path(__file__).resolve().parents[1] / "data" / "activities.json"
 SHANGHAI = timezone(timedelta(hours=8), "Asia/Shanghai")
 _SAVE_LOCK = Lock()
+ASSESSMENTS = {"again": "仍需练习", "guided": "借助提示完成", "independent": "自评独立完成"}
+
+
+class EventConflict(ValueError):
+    """An idempotency key was reused for a different operation."""
+
+
+def valid_execution(run):
+    """Accept only coherent local counts; do not project arbitrary stored fields."""
+    if not isinstance(run, dict) or run.get("scope") not in ("public_examples", "local_tests"):
+        return False
+    if run.get("status") not in ("SUCCESS", "RUNTIME_ERROR", "COMPILE_ERROR", "TIME_LIMIT_EXCEEDED",
+                                  "MEMORY_LIMIT_EXCEEDED", "OUTPUT_LIMIT_EXCEEDED"):
+        return False
+    if not isinstance(run.get("suite_version"), str) or run.get("official_accepted") is not False:
+        return False
+    if any(type(run.get(key)) is not int for key in ("total", "passed", "executed")):
+        return False
+    passed, total, executed = run["passed"], run["total"], run["executed"]
+    return (0 <= passed <= executed <= total and 1 <= total <= 100
+            and executed == (total if run["status"] == "SUCCESS" else 0)
+            and run.get("all_passed") is (passed == total))
+
+
+def execution_label(run):
+    if not valid_execution(run):
+        return "未关联"
+    label = "本地测试" if run["scope"] == "local_tests" else "公开示例"
+    if run["executed"] == 0:
+        return f"{label} · 未完成比较（{run['status']}）"
+    return f"{label} · 通过 {run['passed']}/{run['total']}"
 
 
 def _activity_path():
     return Path(os.environ.get("AI_TUTOR_ACTIVITIES_PATH") or FILE_PATH).expanduser()
 
 
-def _reject_constant(value):
-    raise ValueError(f"活动文件包含非法 JSON 数值：{value}")
-
-
 def load_activities():
-    """Preserve legacy list entries; malformed JSON or a non-list root raises."""
-    try:
-        with _activity_path().open("r", encoding="utf-8") as file:
-            activities = json.load(file, parse_constant=_reject_constant)
-    except FileNotFoundError:
-        return []
-    if not isinstance(activities, list):
-        raise ValueError("活动文件的 JSON 根节点必须是列表。")
-    return activities
+    return read_list(_activity_path(), "活动文件")
 
 
 def _timestamp(value):
@@ -64,8 +79,13 @@ def validate_activity(activity):
     if not isinstance(activity, dict):
         raise ValueError("活动必须是字典。")
     kind = activity.get("kind")
-    if kind not in ("submission", "accepted"):
-        raise ValueError("kind 必须是 submission 或 accepted。")
+    if kind not in ("submission", "accepted", "review"):
+        raise ValueError("kind 必须是 submission、review 或 accepted。")
+    if kind == "review" and (not isinstance(activity.get("assessment"), str)
+                             or activity["assessment"] not in ASSESSMENTS or "language" not in activity):
+        raise ValueError("复盘必须包含有效语言和自评结果。")
+    if "execution" in activity and not valid_execution(activity["execution"]):
+        raise ValueError("运行摘要无效。")
     if not _positive_id(activity.get("problem_id")):
         raise ValueError("problem_id 必须是正整数。")
     if not isinstance(activity.get("title"), str) or not activity["title"].strip():
@@ -80,12 +100,7 @@ def validate_activity(activity):
         validate_language(activity["language"])
     if "diagnosis" in activity and activity["diagnosis"] is not None and not isinstance(activity["diagnosis"], dict):
         raise ValueError("diagnosis 快照必须是字典。")
-    if "hints_used" in activity:
-        hints = activity["hints_used"]
-        if not isinstance(hints, list) or any(not _positive_id(hint) for hint in hints):
-            raise ValueError("hints_used 必须是正整数列表。")
-        if len(hints) != len(set(hints)):
-            raise ValueError("hints_used 不能重复。")
+    validate_hint_trace(activity)
     try:
         json.dumps(activity, ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError, OverflowError) as exc:
@@ -93,43 +108,25 @@ def validate_activity(activity):
 
 
 def _write_activities(activities):
-    content = json.dumps(activities, ensure_ascii=False, indent=2, allow_nan=False)
-    path = _activity_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                         prefix=".activities-", suffix=".tmp", delete=False) as file:
-            temporary_path = Path(file.name)
-            file.write(content)
-        # Readers/scanners may briefly hold Windows handles without delete sharing.
-        for attempt in range(5):
-            try:
-                os.replace(temporary_path, path)
-                break
-            except PermissionError:
-                if attempt == 4:
-                    raise
-                sleep(0.01 * 2 ** attempt)
-    finally:
-        if temporary_path is not None and temporary_path.exists():
-            temporary_path.unlink()
+    replace_list(_activity_path(), activities, indent=2)
 
 
 def _append_event(event):
     validate_activity(event)
     identity = "submission_id" if event["kind"] == "submission" else "event_id"
-    with _SAVE_LOCK:
+    with transaction(_activity_path(), _SAVE_LOCK):
         activities = load_activities()
         for old in activities:
             if isinstance(old, dict) and old.get("kind") == event["kind"] and old.get(identity) == event[identity]:
                 validate_activity(old)
                 if old["problem_id"] != event["problem_id"]:
-                    raise ValueError("同一活动 ID 不能用于不同题目。")
+                    raise EventConflict("同一活动 ID 不能用于不同题目。")
                 # A retry of a pre-language event must preserve its unknown
                 # language rather than rewriting or rejecting old data.
                 if "language" in old and old["language"] != event.get("language"):
-                    raise ValueError("同一活动 ID 不能用于不同语言。")
+                    raise EventConflict("同一活动 ID 不能用于不同语言。")
+                if event["kind"] == "review" and event["assessment"] != old["assessment"]:
+                    raise EventConflict("同一复盘 ID 不能用于不同自评。")
                 return old
         activities.append(event)
         _write_activities(activities)
@@ -137,15 +134,33 @@ def _append_event(event):
 
 
 def record_submission(problem_id, title, *, submission_id=None, timestamp=None,
-                      diagnosis=None, hints_used=None, language="python"):
+                      diagnosis=None, hints_used=None, language="python", execution=None, session_id=None):
     event = {"kind": "submission", "problem_id": problem_id, "title": title,
              "timestamp": _timestamp(timestamp).isoformat(),
              "submission_id": uuid4().hex if submission_id is None else submission_id,
              "language": validate_language(language)}
+    if session_id is not None:
+        event["session_id"] = session_id
     if diagnosis is not None:
         event["diagnosis"] = diagnosis
     if hints_used is not None:
         event["hints_used"] = hints_used
+    if execution is not None:
+        event["execution"] = execution
+    return _append_event(event)
+
+
+def record_review(problem_id, title, *, assessment, event_id, language="python", timestamp=None,
+                  hints_used=None, execution=None, session_id=None):
+    """Self-assessment is not a submission or a verified solution."""
+    event = {"kind": "review", "problem_id": problem_id, "title": title,
+             "timestamp": _timestamp(timestamp).isoformat(),
+             "event_id": event_id, "language": validate_language(language),
+             "assessment": assessment, "hints_used": [] if hints_used is None else hints_used}
+    if execution is not None:
+        event["execution"] = execution
+    if session_id is not None:
+        event["session_id"] = session_id
     return _append_event(event)
 
 
@@ -192,13 +207,14 @@ def summarize_activity(activities, problems, today=None):
     """Summarize submissions, user-reported completions, and submission-day streaks."""
     today = _today(today)
     counts = {}
+    known = {p["id"] for p in problems if isinstance(p, dict) and _positive_id(p.get("id"))}
     completed = set()
     completed_by_language = {language: set() for language in LANGUAGES}
     for activity, event_date in _valid_events(activities, today):
         if activity["kind"] == "submission":
             day = event_date.isoformat()
             counts[day] = counts.get(day, 0) + 1
-        else:
+        elif activity["kind"] == "accepted" and (not known or activity["problem_id"] in known):
             completed.add(activity["problem_id"])
             if activity.get("language") in completed_by_language:
                 completed_by_language[activity["language"]].add(activity["problem_id"])
@@ -224,12 +240,12 @@ def summarize_activity(activities, problems, today=None):
             "completed_by_language": {language: sorted(ids) for language, ids in completed_by_language.items()}}
 
 
-def build_heatmap(activities, today=None, days=365):
+def build_heatmap(activities, today=None, days=365, *, summary=None):
     """Return an inclusive date window; levels are 0, 1, 2, 3, and 4+ submissions."""
     if type(days) is not int or days <= 0:
         raise ValueError("days 必须是正整数。")
     today = _today(today)
-    counts = summarize_activity(activities, [], today)["counts_by_day"]
+    counts = (summary if summary is not None else summarize_activity(activities, [], today))["counts_by_day"]
     first = today - timedelta(days=days - 1)
     result = []
     for offset in range(days):
@@ -249,7 +265,7 @@ def problem_status(activities, problem_id, today=None):
             continue
         if activity["kind"] == "accepted":
             accepted = True
-        else:
+        elif activity["kind"] == "submission":
             count += 1
             timestamp = _timestamp(activity["timestamp"])
             if latest is None or timestamp > latest:

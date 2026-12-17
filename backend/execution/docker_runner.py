@@ -219,17 +219,20 @@ class DockerRunner:
             raise DockerControlError()
         return exit_code, out, err
 
-    def _preflight(self):
-        _, data, _ = self._control(["info", "--format", '{"os":"{{.OSType}}","security":{{json .SecurityOptions}}}'])
+    def _preflight(self, timeout=None):
+        _, data, _ = self._control(["info", "--format", '{"os":"{{.OSType}}","security":{{json .SecurityOptions}}}'],
+                                   timeout=timeout)
         try:
             info = json.loads(data)
-            if info["os"] != "linux" or not any("seccomp" in option and "unconfined" not in option for option in info["security"]):
+            if (info["os"] != "linux" or not isinstance(info["security"], list)
+                    or "name=seccomp,profile=builtin" not in info["security"]):
                 raise ValueError()
         except (ValueError, KeyError, TypeError):
             raise DockerControlError("UNSAFE_DOCKER_ENGINE", "需要启用默认 seccomp 的 Linux Docker Engine。") from None
-        _, data, _ = self._control(["image", "inspect", "--format", "{{.Id}}", self.config.image], check=False)
+        code, data, _ = self._control(["image", "inspect", "--format", "{{.Id}}", self.config.image],
+                                     timeout=timeout, check=False)
         image_id = data.decode("ascii", errors="ignore").strip()
-        if not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
+        if code != 0 or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
             raise DockerControlError("IMAGE_UNAVAILABLE", "Python 执行镜像不可用，请由负责人预先准备镜像。")
         return image_id
 
@@ -239,7 +242,7 @@ class DockerRunner:
         if self._cleanup_failed:
             return {"available": False, "reason": "CLEANUP_UNCONFIRMED"}
         try:
-            self._preflight()
+            self._preflight(timeout=min(2.0, self.config.prepare_timeout_seconds))
         except DockerControlError as error:
             return {"available": False, "reason": error.code}
         return {"available": True, "reason": None}

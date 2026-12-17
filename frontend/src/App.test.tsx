@@ -58,6 +58,7 @@ vi.mock("./api", async () => {
       history: vi.fn(),
       problems: vi.fn(),
       submission: vi.fn(),
+      review: vi.fn(),
       accepted: vi.fn(),
     },
   };
@@ -359,7 +360,7 @@ describe("workbench state across real component boundaries", () => {
     fireEvent.click(screen.getByRole("button", { name: "记录提交" }));
     await waitFor(() => expect(api.submission).toHaveBeenCalledWith(expect.objectContaining({ language: "java" })));
     fireEvent.click(screen.getByRole("button", { name: "标记 LeetCode 已通过" }));
-    await waitFor(() => expect(api.accepted).toHaveBeenCalledWith(1, "java"));
+    await waitFor(() => expect(api.accepted).toHaveBeenCalledWith(1, "java", expect.any(String)));
   });
   it("discards a slow response after changing language even when the source code is identical", async () => {
     localStorage.setItem(draftKey(1, "java"), "first template");
@@ -399,5 +400,178 @@ describe("workbench state across real component boundaries", () => {
     expect(editor).toHaveValue("unsaved Java");
     expect(localStorage.getItem(draftKey(1, "java"))).toBe("old Java");
     expect(localStorage.getItem(draftKey(20, "c"))).toBe("import C");
+  });
+});
+
+describe("offline coaching and deliberate study actions", () => {
+  it("defers network sync during typing while preserving the last draft immediately", async () => {
+    render(<App />);
+    const editor = await screen.findByRole("textbox", { name: "test editor" });
+    const initial = vi.mocked(api.sync).mock.calls.length;
+    for (let i = 1; i <= 20; i++) fireEvent.change(editor, { target: { value: "x".repeat(i) } });
+    expect(localStorage.getItem(draftKey(1))).toBe("x".repeat(20));
+    expect(api.sync).toHaveBeenCalledTimes(initial);
+    await waitFor(() => expect(api.sync).toHaveBeenCalledTimes(initial + 1));
+    expect(vi.mocked(api.sync).mock.lastCall?.[0].code).toBe("x".repeat(20));
+  });
+
+  it("records a self assessment separately and retries with the same ID after a connection error", async () => {
+    vi.mocked(api.review).mockRejectedValueOnce(new Error("断开"))
+      .mockResolvedValueOnce({ ok: true, assessment: "guided", timestamp: "time" });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "复盘" }));
+    fireEvent.click(screen.getByLabelText("借助提示完成"));
+    fireEvent.click(screen.getByRole("button", { name: "保存复盘" }));
+    await screen.findByText("断开");
+    fireEvent.click(screen.getByRole("button", { name: "保存复盘" }));
+    await screen.findByText("复盘已保存");
+    const calls = vi.mocked(api.review).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0][2]).toBeTruthy();
+    expect(calls[0]).toEqual(calls[1]);
+    expect(api.accepted).not.toHaveBeenCalled();
+    expect(api.submission).not.toHaveBeenCalled();
+    expect(api.diagnose).not.toHaveBeenCalled();
+  });
+
+  it("links a fresh result only with active consent and drops it when editing", async () => {
+    vi.mocked(getExecutionSession).mockResolvedValue({ token: "memory", capabilities: {
+      enabled: true, engine_verified: false, configuration_valid: true, languages: ["python"],
+      problem_ids: [1], judging_scope: "public_examples", official_accepted: false, max_concurrent: 1, note: "",
+    } });
+    vi.mocked(runExecution).mockImplementation(async (p) => ({ ...executionResult(p.request_id), execution_id: "receipt" }));
+    vi.mocked(api.diagnose).mockResolvedValue({ request_id: "offline", revision: 2 });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "test run" }));
+    await screen.findByTestId("test-execution-output");
+    fireEvent.click(screen.getByRole("button", { name: "本地检查" }));
+    await screen.findByText("first hint");
+    expect(vi.mocked(api.diagnose).mock.calls[0][0]).toMatchObject({ execution_id: "receipt", mode: "rules" });
+    fireEvent.click(screen.getByRole("checkbox", { name: /关联运行摘要/ }));
+    fireEvent.click(screen.getByRole("button", { name: "重新本地检查" }));
+    await waitFor(() => expect(api.diagnose).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(api.diagnose).mock.calls[1][0].execution_id).toBeUndefined();
+    fireEvent.change(screen.getByLabelText("test editor"), { target: { value: "changed" } });
+    expect(screen.queryByRole("checkbox", { name: /关联运行摘要/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("first hint")).not.toBeInTheDocument();
+  });
+});
+
+describe("multiple windows and safe retries", () => {
+  it("does not overwrite a changed draft even if no storage event was delivered", async () => {
+    localStorage.setItem(draftKey(1), "baseline");
+    render(<App />);
+    const editor = await screen.findByRole("textbox", { name: "test editor" });
+    localStorage.setItem(draftKey(1), "other page");
+    fireEvent.change(editor, { target: { value: "my work" } });
+    expect(localStorage.getItem(draftKey(1))).toBe("other page");
+    expect(screen.getByText(/另一页面/)).toBeInTheDocument();
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+    fireEvent.change(screen.getByLabelText("编程语言"), { target: { value: "cpp" } });
+    fireEvent.change(editor, { target: { value: "cpp isolated" } });
+    fireEvent.change(screen.getByLabelText("编程语言"), { target: { value: "python" } });
+    expect(editor).toHaveValue("my work");
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "载入浏览器版本" }));
+    expect(editor).toHaveValue("other page");
+    expect(localStorage.getItem(draftKey(1, "cpp"))).toBe("cpp isolated");
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+  });
+
+  it("keeps a locally cleared buffer and explicitly resolves a conflict after a storage event", async () => {
+    render(<App />);
+    const editor = await screen.findByRole("textbox", { name: "test editor" });
+    localStorage.setItem(draftKey(1), "elsewhere");
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key: draftKey(1) })); });
+    expect(screen.getByText(/另一页面/)).toBeInTheDocument();
+    fireEvent.change(editor, { target: { value: "" } });
+    expect(localStorage.getItem(draftKey(1))).toBe("elsewhere");
+    const yes = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "保留本页版本" }));
+    expect(localStorage.getItem(draftKey(1))).toBe("elsewhere");
+    fireEvent.click(screen.getByRole("button", { name: "保留本页版本" }));
+    expect(yes).toHaveBeenCalledTimes(2);
+    expect(localStorage.getItem(draftKey(1))).toBe("");
+    expect(screen.queryByText(/另一页面/)).not.toBeInTheDocument();
+  });
+});
+
+it("prevents duplicate self-reports, and reuses the event identity after a lost response", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  let fail!: (reason: unknown) => void;
+  vi.mocked(api.accepted).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }))
+    .mockResolvedValueOnce({ ok: true });
+  render(<App />);
+  const action = await screen.findByRole("button", { name: "标记 LeetCode 已通过" });
+  fireEvent.click(action);
+  expect(action).toBeDisabled();
+  fireEvent.click(action);
+  expect(api.accepted).toHaveBeenCalledOnce();
+  const original = vi.mocked(api.accepted).mock.calls[0];
+  expect(original).toEqual([1, "python", expect.any(String)]);
+  await act(async () => fail(new Error("模拟响应丢失")));
+  fireEvent.click(action);
+  await waitFor(() => expect(api.accepted).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(api.accepted).mock.calls[1]).toEqual(original);
+});
+
+it("does not display hints for a different language even when the revision agrees", async () => {
+  vi.mocked(api.diagnose).mockResolvedValue({ request_id: "wrong-language", revision: 2 });
+  vi.mocked(api.accept).mockResolvedValueOnce({ ...diagnosis, language: "java" });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "AI 诊断" }));
+  await screen.findByText(/诊断返回的语言/);
+  expect(screen.queryByText("first hint")).not.toBeInTheDocument();
+});
+
+describe("deliberate practice without overwriting answers", () => {
+  it("starts from a clean template, warns on exit, and restores even an empty original", async () => {
+    localStorage.setItem(draftKey(1), "");
+    render(<App />);
+    const editor = await screen.findByRole("textbox", { name: "test editor" });
+    expect(editor).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "从模板单独复写" }));
+    expect(editor).toHaveValue("first template");
+    fireEvent.change(editor, { target: { value: "fresh practice" } });
+    expect(localStorage.getItem(draftKey(1))).toBe("");
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+    vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "下一题" }));
+    expect(editor).toHaveValue("fresh practice");
+    fireEvent.click(screen.getByRole("button", { name: "返回原稿" }));
+    expect(editor).toHaveValue("");
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+    expect(api.submission).not.toHaveBeenCalled();
+    expect(api.accepted).not.toHaveBeenCalled();
+  });
+
+  it("opens the original problem and language directly from history, never the historical source", async () => {
+    localStorage.setItem(draftKey(20, "cpp"), "current cpp");
+    vi.mocked(api.history).mockResolvedValue({ records: [
+      { "LeetCode 题号": "20", "题目名称": "测试二", "语言": "C++", "原始索引": "1" },
+      { "LeetCode 题号": "999999", "题目名称": "题库外", "语言": "未记录", "原始索引": "2" },
+    ], activities: [] });
+    render(<App />);
+    await screen.findByRole("textbox", { name: "test editor" });
+    fireEvent.click(screen.getByRole("button", { name: "学习记录" }));
+    fireEvent.click(await screen.findByRole("button", { name: "打开第 20 题 · C++" }));
+    expect(screen.getByLabelText("编程语言")).toHaveValue("cpp");
+    expect(screen.getByRole("textbox", { name: "test editor" })).toHaveValue("current cpp");
+  });
+
+  it("retains a private thought only in the page and only for the same problem and language", async () => {
+    render(<App />);
+    const thought = await screen.findByLabelText("本题思路草稿");
+    fireEvent.change(thought, { target: { value: "private reminder" } });
+    fireEvent.click(screen.getByRole("button", { name: "折叠 AI 面板" }));
+    fireEvent.click(screen.getByRole("button", { name: "展开 AI 面板" }));
+    expect(screen.getByLabelText("本题思路草稿")).toHaveValue("private reminder");
+    fireEvent.change(screen.getByLabelText("编程语言"), { target: { value: "java" } });
+    expect(screen.getByLabelText("本题思路草稿")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("编程语言"), { target: { value: "python" } });
+    expect(screen.getByLabelText("本题思路草稿")).toHaveValue("private reminder");
+    expect(JSON.stringify([localStorage, sessionStorage, vi.mocked(api.sync).mock.calls])).not.toContain("private reminder");
   });
 });

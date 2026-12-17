@@ -63,7 +63,7 @@ class WorkbenchApiTests(unittest.TestCase):
         network = patch("services.llm_service.urlopen", side_effect=lambda *args, **kwargs: response())
         self.network = network.start()
         self.addCleanup(network.stop)
-        self.client = TestClient(create_app())
+        self.client = TestClient(create_app(), base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
         self.addCleanup(self.client.close)
         self.workspace_id = str(uuid4())
 
@@ -328,7 +328,8 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(accepted["diagnosis"]["hints"], DIAGNOSIS["hints"][:1])
 
     def test_workspace_limit_never_evicts_an_inflight_request(self):
-        with TestClient(create_app(workspace_limit=1)) as client:
+        with TestClient(create_app(workspace_limit=1), base_url="http://127.0.0.1:8000",
+                        client=("127.0.0.1", 50000)) as client:
             other_id = str(uuid4())
             def other_workspace_during_request(*args, **kwargs):
                 result = client.post("/api/workspace/sync", json={**self.context(), "workspace_id": other_id})

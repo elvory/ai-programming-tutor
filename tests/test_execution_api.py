@@ -111,12 +111,18 @@ class ExecutionApiTests(unittest.TestCase):
 
     def test_unsupported_problem_and_disabled_engine_are_explicit(self):
         token = self.token()
-        for problem_id, expected, code in ((217, 422, "PROBLEM_NOT_SUPPORTED"),
-                                           (999999, 404, "PROBLEM_NOT_FOUND")):
-            response = self.client.post("/api/execution/run", json={**self.request, "problem_id": problem_id},
+        # #217 now has a driver. Reusing its numeric ID for another exercise
+        # must still be rejected, before Docker is called.
+        with patch("backend.execution.service.get_problem", return_value={"id": 217, "slug": "external"}):
+            response = self.client.post("/api/execution/run", json={**self.request, "problem_id": 217},
                                         headers={"X-Execution-Token": token})
-            self.assertEqual(response.status_code, expected, response.text)
-            self.assertEqual(response.json()["error_code"], code)
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertEqual(response.json()["error_code"], "PROBLEM_NOT_SUPPORTED")
+        response = self.client.post("/api/execution/run", json={**self.request, "problem_id": 999999},
+                                    headers={"X-Execution-Token": token})
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(response.json()["error_code"], "PROBLEM_NOT_FOUND")
+        self.runner.run.assert_not_called()
         disabled = ExecutionService(config=replace(self.config, enabled=False), runner=self.runner)
         client = TestClient(create_app(execution_service=disabled), base_url="http://127.0.0.1:8000",
                             client=("127.0.0.1", 50000))

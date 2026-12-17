@@ -6,6 +6,7 @@ import {
   restoreCode,
   saveCode,
   sameSnapshot,
+  tabIdentity,
 } from "./storage";
 
 describe("persistent problem drafts", () => {
@@ -124,4 +125,27 @@ describe("async diagnosis isolation", () => {
     expect(() => importDrafts(JSON.stringify({ schema_version: 2, drafts: { "1": { java: "valid" }, "20": { javascript: "invalid" } } }), [1, 20], localStorage)).toThrow();
     expect(localStorage.length).toBe(0);
   });
+});
+
+it("does not share a workspace or a corrupt revision with a duplicated window", () => {
+  sessionStorage.setItem("ai-tutor:workspace", "inherited");
+  sessionStorage.setItem("ai-tutor:revision", "Infinity");
+  const first = tabIdentity(), second = tabIdentity();
+  expect(first.workspace_id).not.toBe(second.workspace_id);
+  expect(first.revision).toBe(0);
+});
+
+it("rolls back only newly inserted drafts when storage fills up halfway", () => {
+  const values = new Map([[draftKey(1), "old"]]);
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      if (key === draftKey(1, "c")) throw new DOMException("quota", "QuotaExceededError");
+      values.set(key, value);
+    },
+    removeItem: (key: string) => values.delete(key),
+  } as unknown as Storage;
+  const data = JSON.stringify({ schema_version: 2, drafts: { 1: { python: "ignored", java: "new", c: "fail" } } });
+  expect(() => importDrafts(data, [1], storage)).toThrow(/已撤回/);
+  expect([...values]).toEqual([[draftKey(1), "old"]]);
 });

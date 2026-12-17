@@ -78,3 +78,28 @@ describe("progressive coaching", () => {
     expect(screen.queryByText("分析完成")).not.toBeInTheDocument();
   });
 });
+
+it("keeps the untrusted analysis hidden outside level three, even on the diagnosis tab", () => {
+  const onDiagnose = vi.fn();
+  render(<AssistantPanel problem={problem} result={result} loading={false} hintLoading={false}
+    error="" onDiagnose={onDiagnose} onHint={vi.fn()} onCollapse={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "代码诊断" }));
+  expect(screen.queryByText(result.diagnosis.analysis)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "发送追问" })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("继续追问"), { target: { value: "  为什么？ " } });
+  fireEvent.click(screen.getByRole("button", { name: "发送追问" }));
+  expect(onDiagnose).toHaveBeenCalledExactlyOnceWith("deepseek", "为什么？");
+});
+
+it("keeps private predictions local and allows offline work only for Python", () => {
+  const onDiagnose = vi.fn();
+  const props = { problem, result: null, loading: false, hintLoading: false,
+    error: "", onDiagnose, onHint: vi.fn(), onCollapse: vi.fn() };
+  const view = render(<AssistantPanel {...props} />);
+  fireEvent.change(screen.getByLabelText("本题思路草稿"), { target: { value: "private" } });
+  fireEvent.click(screen.getByRole("button", { name: "本地检查" }));
+  fireEvent.click(screen.getByRole("button", { name: "获取 AI 提示" }));
+  expect(onDiagnose.mock.calls).toEqual([["rules"], ["deepseek"]]);
+  view.rerender(<AssistantPanel {...props} language="c" />);
+  expect(screen.queryByRole("button", { name: "本地检查" })).not.toBeInTheDocument();
+});

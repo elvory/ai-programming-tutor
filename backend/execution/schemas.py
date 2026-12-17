@@ -1,4 +1,4 @@
-"""M1 public contracts; execution success is separate from example correctness."""
+"""Request and response contracts. Execution success and correctness are separate."""
 from typing import Any, Literal, Optional
 from uuid import UUID, uuid4
 
@@ -16,8 +16,10 @@ class ExecutionRequest(BaseModel):
 
     problem_id: int = Field(gt=0, strict=True)
     language: Literal["python"]
+    scope: Literal["public_examples", "local_tests"] = "public_examples"
     code: str = Field(strict=True, min_length=1, max_length=65536)
     request_id: UUID = Field(default_factory=uuid4)
+    workspace_id: Optional[UUID] = None
 
     @field_validator("code")
     @classmethod
@@ -32,6 +34,7 @@ class ExecutionRequest(BaseModel):
 
 
 class ExecutionResponse(BaseModel):
+    execution_id: Optional[UUID] = None
     status: ExecutionStatus
     stdout: str
     stderr: str

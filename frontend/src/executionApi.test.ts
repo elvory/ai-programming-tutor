@@ -154,3 +154,29 @@ describe("M1 execution transport", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("scoped judging", () => {
+  it("forwards only the supported identity and scope and accepts a different catalog problem", async () => {
+    const id = "90000000-1111-4111-8111-000000000000";
+    const data = { ...payload, problem_id: 217, scope: "local_tests" as const, workspace_id: id };
+    const current = result();
+    current.execution_id = id;
+    current.problem_id = 217;
+    current.judge.scope = "local_tests";
+    const fetch = respond(current);
+    expect((await runExecution(data, "memory")).execution_id).toEqual(id);
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual(data);
+  });
+  it("rejects forged scope, ambiguous receipts, duplicate case IDs and runtime passes", async () => {
+    const response = result();
+    for (const changed of [
+      { execution_id: "fake" },
+      { status: "RUNTIME_ERROR" },
+      { judge: { ...response.judge, scope: "local_tests" } },
+      { judge: { ...response.judge, total: 2, executed: 2, cases: [...response.judge.cases, ...response.judge.cases] } },
+    ]) {
+      respond({ ...response, ...changed });
+      await expect(runExecution(payload, "memory")).rejects.toThrow("不完整或不匹配");
+    }
+  });
+});

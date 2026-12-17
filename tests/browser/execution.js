@@ -1,4 +1,4 @@
-async (page) => {
+async (page, artifacts = 'work/playwright') => {
   const base = 'http://127.0.0.1:8000';
   const health = await page.request.get(`${base}/api/health`);
   if (health.headers()['x-ai-tutor-test-fixture'] !== 'temporary-data;mock-deepseek')
@@ -61,7 +61,7 @@ async (page) => {
   ensure((await panel().innerText()).includes('中文 stdout') && (await panel().innerText()).includes('browser stderr'), 'page shows both real stdout and stderr');
   const displayedTime = (await panel().innerText()).match(/([0-9]+(?:\.[0-9]+)?)\s*ms/);
   ensure(displayedTime && Math.abs(Number(displayedTime[1]) - successful.execution_time_ms) < 0.01, 'page shows measured sandbox time');
-  await page.screenshot({ path: 'D:/Projects/Python/ai-programming-tutor/outputs/m3-lite-desktop.png', fullPage: true });
+  await page.screenshot({ path: artifacts + '/m3-lite-desktop.png', fullPage: true });
   const wrong = await run('class Solution:\n    def twoSum(self, nums, target):\n        return []\n', 'SUCCESS');
   ensure(!wrong.judge.all_passed && wrong.judge.passed === 0, 'wrong answer is distinct from successful execution');
   await run('class Solution syntax error\n', 'COMPILE_ERROR');
@@ -88,7 +88,7 @@ async (page) => {
       await chooseLanguage('python');
     } else {
       await page.getByRole('button', { name: '下一题', exact: true }).click();
-      ensure(await runButton().isDisabled(), 'other problems remain unavailable');
+      ensure(await runButton().isDisabled(), 'a second exercise waits for the original run to settle');
       await page.getByRole('button', { name: '上一题', exact: true }).click();
     }
     const oldResult = await (await response).json();
@@ -130,13 +130,14 @@ async (page) => {
   }
   await chooseLanguage('python');
   await run(correct, 'SUCCESS');
+  ensure(Boolean(sessionToken), 'an ephemeral execution token was observed');
   ensure(await page.evaluate(token => ![localStorage, sessionStorage].some(storage =>
     Object.values(storage).some(value => String(value).includes(token))), sessionToken), 'execution token is not stored in localStorage or sessionStorage');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('navigation', { name: '工作台面板' }).getByRole('button', { name: '代码', exact: true }).click();
   ensure(await runButton().isVisible(), 'run button remains available at mobile width');
   ensure(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'mobile page has no horizontal overflow');
-  await page.screenshot({ path: 'D:/Projects/Python/ai-programming-tutor/outputs/m3-lite-mobile.png', fullPage: true });
+  await page.screenshot({ path: artifacts + '/m3-lite-mobile.png', fullPage: true });
   ensure(errors.length === 0, 'browser has no uncaught page errors');
   return { fixture: 'temporary-data;mock-deepseek', execution: 'real-docker', checks, outcomes,
     execution_requests: posts, page_errors: errors, screenshots: ['m3-lite-desktop.png', 'm3-lite-mobile.png'] };

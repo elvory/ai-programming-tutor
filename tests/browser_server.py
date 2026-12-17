@@ -11,6 +11,7 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -48,7 +49,9 @@ def fake_response(request, **kwargs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--managed", action="store_true", help="stop on parent stdin EOF for tests/browser/run.cjs")
     args = parser.parse_args()
+    os.environ["PYTHON_DOTENV_DISABLED"] = "1"
     with tempfile.TemporaryDirectory(prefix="tutor-browser-acceptance-") as directory:
         os.environ["AI_TUTOR_RECORDS_PATH"] = str(Path(directory) / "records.json")
         os.environ["AI_TUTOR_ACTIVITIES_PATH"] = str(Path(directory) / "activities.json")
@@ -59,13 +62,36 @@ def main():
         llm.urlopen = fake_response
         import uvicorn
         from backend.app import app
+        app.state.simulated_provider = True
+
         @app.middleware("http")
         async def identify_isolated_fixture(request, call_next):
             response = await call_next(request)
             response.headers["X-AI-Tutor-Test-Fixture"] = "temporary-data;mock-deepseek"
             return response
         print("BROWSER_ACCEPTANCE: temporary data; real DeepSeek HTTP disabled", flush=True)
-        uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
+        options = dict(host="127.0.0.1", port=args.port, access_log=False, proxy_headers=False)
+        if not args.managed:
+            uvicorn.run(app, **options)
+            return
+
+        server = uvicorn.Server(uvicorn.Config(app, **options))
+
+        def supervise():
+            # Never signal readiness until our own server successfully bound the socket.
+            # The disposable browser profile lives under the same temporary directory.
+            while not server.started and not server.should_exit:
+                time.sleep(.05)
+            if not server.started:
+                return
+            try:
+                print("READY " + json.dumps(str(Path(directory) / "profile")), flush=True)
+                os.read(sys.stdin.fileno(), 1)
+            finally:
+                server.should_exit = True
+
+        Thread(target=supervise, daemon=True).start()
+        server.run()
 
 
 if __name__ == "__main__":
