@@ -28,7 +28,8 @@ packaging==25.0
 pandas==2.3.3
 pillow==11.3.0
 protobuf==6.33.6
-pyarrow==25.0.0
+# 25.0.1 fixes the Streamlit worker-thread crash with 25.0.0 (apache/arrow#50471).
+pyarrow==25.0.1
 pydantic-core==2.46.4
 pydeck==0.9.3
 python-dateutil==2.9.0.post0
