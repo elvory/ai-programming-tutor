@@ -113,8 +113,6 @@ $env:AI_TUTOR_EXECUTION_ENABLED = '1'
 | AI 诊断失败 | 检查服务端 `.env`、`DEEPSEEK_MODEL` 和网络。上游 401、402、429 分别对应认证失败、余额不足和请求过频。失败后由用户手动重试。 |
 | 公开示例无法运行 | 确认题目与语言受支持，检查后端启动前的开关、Linux Engine、seccomp 和本地镜像。 |
 
-历史 Streamlit + Ace 界面仍可通过 `& .\work\.venv\Scripts\python.exe -m streamlit run app.py` 启动。要体验 React 工作台、四语言编辑与 Docker 网页运行，请使用上文的 FastAPI 入口。
-
 ## 项目结构
 
 ```text
@@ -124,9 +122,6 @@ ai-programming-tutor/
 ├── services/          题库、AI 诊断、练习状态、历史与学习统计
 ├── prompts/           诊断 Prompt
 ├── data/              本地题库和语言模板
-├── app.py             历史 Streamlit 启动入口
-├── pages/             历史 Streamlit 页面
-├── utils/             历史界面、编辑器和草稿迁移辅助工具
 ├── tests/             Python、浏览器夹具和 Docker 集成测试
 ├── docs/              设计、接口与阶段说明
 └── outputs/           已入库的验收报告和运行截图
@@ -143,7 +138,7 @@ npm.cmd --prefix frontend run typecheck
 npm.cmd --prefix frontend run build
 ```
 
-本地离线复核以 `2985e69` 为基线，使用 Python 3.10.20、Node.js 24.14.1 和 npm 11.11.0。Python 测试发现 197 项，182 项通过，15 项 Docker 集成跳过。前端 11 个测试文件、71 项通过，类型检查和 Vite 构建通过。Vite 报告 Monaco 分包大小提示。
+清理历史 Streamlit 界面后本地离线复核：Python 测试发现 165 项，150 项通过，15 项 Docker 集成跳过。前端 11 个测试文件、71 项通过，类型检查和 Vite 构建通过（前端未受本次清理影响）。
 
 [Day 2 验收记录](outputs/day2-final-acceptance-report.md) 基于当时的 `9911e05` 与工作区内的执行模块等改动，记录了 Mock 回归、一次 Python 样例的真实 DeepSeek 诊断，以及 Python「两数之和」的真实 Docker 网页运行与集成测试。自动化结果衡量应用逻辑与交互，模型诊断质量需评审真实样例。
 
